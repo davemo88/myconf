@@ -363,7 +363,7 @@ vim.keymap.set('n', '<leader>t', ':Term<CR>', { silent = true })
 vim.keymap.set('t', '<leader>t', '<C-\\><C-n>:Term<CR>', { silent = true })
 
 -- gh-dash (GitHub PR/issue dashboard) in a floating terminal; closes on quit.
-vim.keymap.set('n', '<leader>gh', function()
+vim.api.nvim_create_user_command('GhDash', function()
   local width = math.floor(vim.o.columns * 0.9)
   local height = math.floor(vim.o.lines * 0.9)
   local buf = vim.api.nvim_create_buf(false, true)
@@ -382,7 +382,10 @@ vim.keymap.set('n', '<leader>gh', function()
     end,
   })
   vim.cmd('startinsert')
-end, { silent = true, desc = 'gh-dash' })
+end, {})
+
+vim.keymap.set('n', '<leader>gh', ':GhDash<CR>', { silent = true })
+vim.keymap.set('t', '<leader>gh', '<C-\\><C-n>:GhDash<CR>', { silent = true })
 
 vim.api.nvim_create_autocmd("VimEnter", {
     callback = function()
