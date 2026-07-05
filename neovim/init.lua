@@ -362,6 +362,28 @@ end, {})
 vim.keymap.set('n', '<leader>t', ':Term<CR>', { silent = true })
 vim.keymap.set('t', '<leader>t', '<C-\\><C-n>:Term<CR>', { silent = true })
 
+-- gh-dash (GitHub PR/issue dashboard) in a floating terminal; closes on quit.
+vim.keymap.set('n', '<leader>gh', function()
+  local width = math.floor(vim.o.columns * 0.9)
+  local height = math.floor(vim.o.lines * 0.9)
+  local buf = vim.api.nvim_create_buf(false, true)
+  local win = vim.api.nvim_open_win(buf, true, {
+    relative = 'editor',
+    width = width,
+    height = height,
+    col = math.floor((vim.o.columns - width) / 2),
+    row = math.floor((vim.o.lines - height) / 2),
+    style = 'minimal',
+    border = 'rounded',
+  })
+  vim.fn.termopen('gh dash', {
+    on_exit = function()
+      if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
+    end,
+  })
+  vim.cmd('startinsert')
+end, { silent = true, desc = 'gh-dash' })
+
 vim.api.nvim_create_autocmd("VimEnter", {
     callback = function()
         -- Check if there are no files in the arguments
