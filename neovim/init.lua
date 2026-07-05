@@ -44,6 +44,9 @@ Plug('pittcat/claude-fzf.nvim');
 Plug 'stevearc/dressing.nvim'
 Plug 'nvim-flutter/flutter-tools.nvim'
 
+-- Seamless split navigation between nvim splits and tmux panes with C-h/j/k/l.
+Plug 'christoomey/vim-tmux-navigator'
+
 vim.call('plug#end')
 
 vim.g.mapleader = ","
@@ -289,7 +292,8 @@ vim.api.nvim_set_keymap('n', 'gd', '<cmd>lua vim.lsp.buf.definition()<CR>', { no
 vim.api.nvim_set_keymap('n', 'ga', '<cmd>lua vim.lsp.buf.code_action()<CR>', { noremap = true, silent = true })
 vim.api.nvim_set_keymap('n', 'gR', '<cmd>lua vim.lsp.buf.rename()<CR>', { noremap = true, silent = true })
 vim.api.nvim_set_keymap('n', '<C-]>', '<cmd>lua vim.lsp.buf.definition()<CR>', { noremap = true, silent = true })
-vim.api.nvim_set_keymap('n', '<C-k>', '<cmd>lua vim.lsp.buf.signature_help()<CR>', { noremap = true, silent = true })
+-- Signature help moved off <C-k> (now used by vim-tmux-navigator for split-up nav).
+vim.api.nvim_set_keymap('n', '<leader>k', '<cmd>lua vim.lsp.buf.signature_help()<CR>', { noremap = true, silent = true })
 
 vim.api.nvim_set_keymap('n', 'g[', '<cmd>lua vim.diagnostic.goto_prev()<CR>', { noremap = true, silent = true })
 vim.api.nvim_set_keymap('n', 'g]', '<cmd>lua vim.diagnostic.goto_next()<CR>', { noremap = true, silent = true })
