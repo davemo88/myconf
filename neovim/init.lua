@@ -1,4 +1,8 @@
 local vim = vim
+local config_dir = vim.fn.fnamemodify(vim.fn.resolve(debug.getinfo(1, 'S').source:sub(2)), ':h')
+vim.opt.runtimepath:prepend(config_dir)
+vim.filetype.add({ extension = { qnt = 'quint' } })
+
 local Plug = vim.fn['plug#']
 
 -- plugins
@@ -144,6 +148,7 @@ local capabilities = require('cmp_nvim_lsp').default_capabilities()
 vim.g.rustaceanvim = {
   server = {
     capabilities = capabilities,
+    auto_attach = false,
   },
 }
 
