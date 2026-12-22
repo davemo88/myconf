@@ -1,11 +1,11 @@
 // The keys hint mode draws on clickable things. The `hints` mod publishes
 // { labels: { "<kind>:<id>": "fj" }, typed: "f", up: true } while it is open.
 
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { shared, theme } from "herdr";
 
-const WIDTH = 19, FACE = 20, TRAVEL = 4;
+const WIDTH = 22, FACE = 22, TRAVEL = 4;
 const PRESS = { response: 110, damping: 0.55 }; // quick, with a little bounce
 
 export const mix = (a, b, weight) => "#" + [1, 3, 5].map(i => {
@@ -13,14 +13,16 @@ export const mix = (a, b, weight) => "#" + [1, 3, 5].map(i => {
   return Math.round(from + (to - from) * weight).toString(16).padStart(2, "0");
 }).join("");
 
-// One keycap: a face standing on its darker side, sinking onto it when down.
+// One keycap: a concrete face standing on its darker side, sinking onto it when
+// down. The letter is set like the names on the cards.
 function keycap(t, id, letter, down, lit) {
-  const face = lit ? t.working : mix(t.background, t.foreground, 0.9);
+  const part = name => image(`mods/agent-board/concrete/key-${name}.png`).absolute().top(0).left(0).w(WIDTH).h(FACE);
   return div().relative().flex_none().w(WIDTH).h(FACE + TRAVEL)
-    .child(div().absolute().left(0).top(TRAVEL).w(WIDTH).h(FACE).rounded(5).bg(mix(face, "#000000", 0.45)).shadow_md())
+    .child(div().absolute().left(0).top(TRAVEL).w(WIDTH).h(FACE).rounded(5).shadow_md().child(part("side")))
     .child(h_flex().id(id).absolute().left(0).w(WIDTH).h(FACE).top(down ? TRAVEL - 1 : 0).spring("top", PRESS)
-      .items_center().justify_center().rounded(5).bg(face).border_1().border_color(mix(face, "#ffffff", 0.55))
-      .text_size(12).font_bold().text_color("#16181d").child(letter.toUpperCase()));
+      .items_center().justify_center().child(part("face"))
+      .when(lit, el => el.child(div().absolute().top(0).left(0).size_full().rounded(5).bg(t.working + "70")))
+      .child(div().text_size(14).line_height(1.4).font_semibold().text_color(t.foreground).child(letter.toUpperCase())));
 }
 
 // A label as keys: the typed ones held down and lit, all of them down until `up`.

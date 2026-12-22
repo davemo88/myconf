@@ -142,7 +142,7 @@ export default class Hints extends View {
       .children(listed.map(x => h_flex().id(`hint-${x.key}`).h(30).px(4).gap(10).items_center().rounded(6)
         .cursor_pointer().hover(s => s.bg(t.hover)).on_click(() => this.go(x))
         .opacity(x.label.startsWith(this.typed) ? 1 : 0.2).transition("opacity", 90)
-        .child(h_flex().w(40).flex_none().child(keycaps(x.key, x.label, this.typed, this.up)))
+        .child(h_flex().w(48).flex_none().child(keycaps(x.key, x.label, this.typed, this.up)))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(x.listed))));
   }
 }

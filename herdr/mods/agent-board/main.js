@@ -436,7 +436,7 @@ export default class AgentBoard extends View {
           .child(h_flex().id("board-settings").relative().size(24).flex_none().items_center().justify_center().rounded(6)
             .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Settings")
             .on_mouse_down("left", stop).on_click(() => run("app.settings"))
-            .child(svg("mods/workspace-chrome/settings.svg").size(15)).children(hint(t, "settings")))
+            .child(svg("mods/workspace-chrome/settings.svg").size(15)).children(hint(t, "settings", -20)))
           .when(counts.length > 0, el => el.child(this.counts(t, counts)))));
   }
 }
