@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Find and message the agents open in Herdr by callsign.
+
+  crew                          who is here (* is you)
+  crew tell waffles "message"   send waffles a message
+  crew read waffles             print waffles' screen
+  crew rename waffles gravy     change a callsign
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+HC = os.path.expanduser("~/.local/bin/herdr-core")
+ME = os.environ.get("HC_TERMINAL_ID")
+
+
+def hc(*args):
+    result = subprocess.run([HC, *args], capture_output=True, text=True)
+    if result.returncode:
+        sys.exit(result.stderr.strip() or result.stdout.strip() or f"hc {args[0]} failed")
+    return result.stdout
+
+
+def crew():
+    """Every open agent with a callsign: {callsign: terminal}."""
+    listed = json.loads(hc("ls", "--json"))["terminals"]
+    with ThreadPoolExecutor(8) as pool:
+        # One that closed since the listing is simply not here any more.
+        found = pool.map(lambda x: subprocess.run([HC, "get", x["address"], "--json"], capture_output=True, text=True), listed)
+        terminals = [(x["address"], json.loads(r.stdout)) for x, r in zip(listed, found) if r.returncode == 0]
+    return {t["labels"]["callsign"]: {**t, "address": address}
+            for address, t in terminals if t.get("labels", {}).get("callsign")}
+
+
+def find(everyone, name):
+    if name.lower() not in everyone:
+        sys.exit(f"No agent called {name}. Here now: {', '.join(sorted(everyone))}")
+    return everyone[name.lower()]
+
+
+def main():
+    args = sys.argv[1:]
+    everyone = crew()
+    match args:
+        case []:
+            for name, t in everyone.items():
+                status = (t.get("status") or {}).get("state", "")
+                print(f"{'*' if t['address'] == ME else ' '} {name:<11} {status:<8} {t['labels'].get('where', ''):<16} {t.get('title') or ''}")
+        case ["tell", name, message]:
+            target = find(everyone, name)
+            me = next((n for n, t in everyone.items() if t["address"] == ME), None)
+            if me:
+                message = f'[from {me}, another agent. To reply: crew tell {me} "..."] {message}'
+            hc("send", target["address"], message)
+            print(f"Sent to {name.lower()}.")
+        case ["read", name]:
+            print(hc("read", "--lines", "0", find(everyone, name)["address"]), end="")
+        case ["rename", name, new]:
+            target, new = find(everyone, name), new.lower()
+            if not re.fullmatch(r"[a-z][a-z0-9-]{0,15}", new):
+                sys.exit("A callsign is up to 16 letters, digits or dashes, starting with a letter.")
+            if new in everyone:
+                sys.exit(f"{new} is taken.")
+            hc("label", target["address"], f"callsign={new}")
+            print(f"{name.lower()} is now {new}.")
+        case _:
+            sys.exit(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main()

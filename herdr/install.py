@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Link this Herdr config into place and (re)build the hint-* mods.
+"""Link this Herdr config into place and (re)build the hint-pane mod.
 
 Run after cloning, after editing a mod here (Herdr doesn't watch through the
 links; relinking makes it reload), and after a Herdr update.
 
-hint-side, hint-tabs and hint-pane are Herdr's own sidebar, tab bar and pane
-header with hint letters added. They are generated from the installed version,
-so they aren't kept in this repo. If Herdr changed the code a letter attaches
+hint-pane is Herdr's own pane header with hint letters added. It is generated
+from the installed version, so it isn't kept in this repo. If Herdr changed the code a letter attaches
 to, this stops before writing anything and names the spot.
 """
 import shutil
@@ -17,32 +16,10 @@ HERE = Path(__file__).resolve().parent
 APP = Path.home() / ".config/herdr-app"
 CORE = Path.home() / ".config/herdr-core"
 IMPORT = 'import { hint } from "./hint.js";\n'
+SHARED = ("hint.js", "callsign.js")  # kept in agent-board, copied to hints
 
 # generated mod: (shipped mod, {file: [(anchor, replacement)]})
 PATCHES = {
-    "hint-side": ("sheet-side", {
-        "spaces.js": [
-            (": div().flex_1()),\n      );",
-             ": div().flex_1()),\n      ).children(hint(t, `space:${w.id}`));"),
-            (".child(glyph(w.status))));",
-             ".child(glyph(w.status))).children(hint(t, `space:${w.id}`)));"),
-        ],
-        "main.js": [
-            ('() => run("app.settings"))\n      .relative()',
-             '() => run("app.settings"))\n      .relative().children(hint(t, "settings"))'),
-            ('"New space", () => run("space.new"))',
-             '"New space", () => run("space.new")).relative().children(hint(t, "new-space"))'),
-        ],
-    }),
-    "hint-tabs": ("sheet-tabs", {
-        "main.js": [
-            (".child(tab)\n", ".child(tab).children(hint(t, `tab:${c.id}`, c.active && !compact ? 12 : 4))\n"),
-            ('mod: "new-menu", kind: "popup", width: 250, height: 512 }))))',
-             'mod: "new-menu", kind: "popup", width: 250, height: 512 })).relative().children(hint(t, "new-tab"))))'),
-            (".when(panelLabels, el => el.child(label));",
-             ".when(panelLabels, el => el.child(label)).relative().children(hint(t, `panel:${id}`));"),
-        ],
-    }),
     "hint-pane": ("sheet-pane", {
         "main.js": [
             (".id(`pane-head-${pane}`)\n", ".id(`pane-head-${pane}`)\n      .relative()\n"),
@@ -82,12 +59,12 @@ def link(source, target):
 
 def main():
     files = patched()
-    hint = HERE / "mods/agent-board/hint.js"
-    shutil.copyfile(hint, HERE / "mods/hints/hint.js")
+    for file in SHARED:
+        shutil.copyfile(HERE / "mods/agent-board" / file, HERE / "mods/hints" / file)
     for name, (source, _) in PATCHES.items():
         target = APP / "mods" / name
         shutil.copytree(APP / "mods" / source, target, dirs_exist_ok=True)
-        shutil.copyfile(hint, target / "hint.js")
+        shutil.copyfile(HERE / "mods/agent-board/hint.js", target / "hint.js")
     for (name, file), text in files.items():
         (APP / "mods" / name / file).write_text(text)
 
@@ -97,6 +74,8 @@ def main():
     link(HERE / "settings.json", APP / "settings.json")
     link(HERE / "keys.json", APP / "keys.json")
     link(HERE / "config.toml", CORE / "config.toml")
+    link(HERE / "bin/crew", Path.home() / ".local/bin/crew")
+    link(HERE / "skills/crew", Path.home() / ".claude/skills/crew")
     print("Herdr config linked.")
 
 

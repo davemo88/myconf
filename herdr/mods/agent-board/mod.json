@@ -2,6 +2,15 @@
   "place": "none",
   "title": "Agent board",
   "palette": [
-    { "title": "Next agent that needs you", "command": "agent-board.next", "words": "waiting permission blocked jump" }
+    {
+      "title": "Next agent that needs you",
+      "command": "agent-board.next",
+      "words": "waiting permission blocked jump"
+    },
+    {
+      "title": "Show or hide the agent bar",
+      "command": "agent-board.toggle",
+      "words": "sidebar top bar agents"
+    }
   ]
 }
