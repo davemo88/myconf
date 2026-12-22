@@ -1,7 +1,7 @@
 {
   "zoom": 1.0,
   "sounds": {
-    "enabled": true
+    "enabled": false
   },
   "font": "MesloLGS Nerd Font",
   "font_size": 20.0,

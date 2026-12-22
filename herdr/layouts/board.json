@@ -343,6 +343,7 @@
     18
   ],
   "titlebar": "none",
+  "toast": "quiet-toast",
   "traffic_lights": [
     12,
     16

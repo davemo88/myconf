@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Link this Herdr config into place and (re)build the hint-pane mod.
+"""Link this Herdr config into place and (re)build the generated mods.
 
 Run after cloning, after editing a mod here (Herdr doesn't watch through the
 links; relinking makes it reload), and after a Herdr update.
 
-hint-pane is Herdr's own pane header with hint letters added. It is generated
-from the installed version, so it isn't kept in this repo. If Herdr changed the code a letter attaches
-to, this stops before writing anything and names the spot.
+hint-pane is Herdr's own pane header with hint letters added, and quiet-toast its
+own notifications without the ones about agents, which the agent bar shows. They
+are generated from the installed version, so they aren't kept in this repo. If
+Herdr changed the code an edit attaches to, this stops before writing anything
+and names the spot.
 """
 import shutil
 import sys
@@ -16,15 +18,28 @@ HERE = Path(__file__).resolve().parent
 APP = Path.home() / ".config/herdr-app"
 CORE = Path.home() / ".config/herdr-core"
 IMPORT = 'import { hint } from "./hint.js";\n'
-SHARED = ("hint.js", "callsign.js")  # kept in agent-board, copied to hints
+SHARED = ("hint.js", "callsign.js", "fold.js")  # kept in agent-board, copied to hints
 
-# generated mod: (shipped mod, {file: [(anchor, replacement)]})
+# generated mod: (shipped mod, {file: [(anchor, replacement)]}); an empty anchor is the start
 PATCHES = {
     "hint-pane": ("sheet-pane", {
         "main.js": [
+            ("", IMPORT),
             (".id(`pane-head-${pane}`)\n", ".id(`pane-head-${pane}`)\n      .relative()\n"),
             ('"close", "pane.close", { pane })));',
-             '"close", "pane.close", { pane }))).children(hint(t, `pane:${pane}`, 10));'),
+             '"close", "pane.close", { pane }))).children(hint(t, `pane:${pane}`));'),
+        ],
+    }),
+    "quiet-toast": ("toast", {
+        "main.js": [
+            ("export default class Toast extends View {\n", """// Agents' news: a click goes to the agent.
+const aboutAgent = p => p?.action?.name === "agent.focus";
+
+export default class Toast extends View {
+  init() { if (aboutAgent(props())) closeOverlay(props().overlay); }
+
+"""),
+            ("    const p = props() ?? {};\n", "    const p = props() ?? {};\n    if (aboutAgent(p)) return div();\n"),
         ],
     }),
 }
@@ -37,10 +52,13 @@ def patched():
         for file, edits in files.items():
             text = (APP / "mods" / source / file).read_text()
             for anchor, replacement in edits:
+                if not anchor:
+                    text = replacement + text
+                    continue
                 if text.count(anchor) != 1:
                     sys.exit(f"{source}/{file}: expected once, found {text.count(anchor)} times:\n{anchor}")
                 text = text.replace(anchor, replacement)
-            out[name, file] = IMPORT + text
+            out[name, file] = text
     return out
 
 
@@ -64,7 +82,8 @@ def main():
     for name, (source, _) in PATCHES.items():
         target = APP / "mods" / name
         shutil.copytree(APP / "mods" / source, target, dirs_exist_ok=True)
-        shutil.copyfile(HERE / "mods/agent-board/hint.js", target / "hint.js")
+        if any(IMPORT in text for (mod, _), text in files.items() if mod == name):
+            shutil.copyfile(HERE / "mods/agent-board/hint.js", target / "hint.js")
     for (name, file), text in files.items():
         (APP / "mods" / name / file).write_text(text)
 
@@ -74,7 +93,8 @@ def main():
     link(HERE / "settings.json", APP / "settings.json")
     link(HERE / "keys.json", APP / "keys.json")
     link(HERE / "config.toml", CORE / "config.toml")
-    link(HERE / "bin/crew", Path.home() / ".local/bin/crew")
+    for command in ("crew", "last-said"):
+        link(HERE / "bin" / command, Path.home() / ".local/bin" / command)
     link(HERE / "skills/crew", Path.home() / ".claude/skills/crew")
     print("Herdr config linked.")
 

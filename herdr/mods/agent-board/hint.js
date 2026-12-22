@@ -6,6 +6,7 @@ import { h_flex } from "gpui-base";
 import { shared, theme } from "herdr";
 
 const WIDTH = 22, FACE = 22, TRAVEL = 4;
+export const KEY_HEIGHT = FACE + TRAVEL;
 const PRESS = { response: 110, damping: 0.55 }; // quick, with a little bounce
 
 export const mix = (a, b, weight) => "#" + [1, 3, 5].map(i => {
@@ -32,12 +33,14 @@ export function keycaps(id, label, typed, up = true) {
     .children([...label].map((letter, i) => keycap(t, `key-${id}-${i}`, letter, !up || i < held, i < held)));
 }
 
-// Zero or one overlaid label, for `.children(...)` of a `.relative()` element.
-// Labels ruled out by what was typed fade away.
-export function hint(_t, key, left = 2) {
+// Zero or one label over the middle, for `.children(...)` of a `.relative()` element.
+// Labels ruled out by what was typed fade away. With `after`, a copy of what is
+// at its start, the label comes right behind that instead.
+export function hint(_t, key, after) {
   const { labels, typed = "", up } = shared("hints") ?? {};
   const label = labels?.[key];
   if (!label) return [];
-  return [h_flex().id(`keys-${key}`).absolute().left(left).top(0).h_full().items_center()
+  return [h_flex().id(`keys-${key}`).absolute().top(0).left(0).size_full().items_center().gap(5).when(!after, el => el.justify_center())
+    .children(after ? [after.opacity(0)] : [])
     .opacity(up && label.startsWith(typed) ? 1 : 0).transition("opacity", 90).child(keycaps(key, label, typed, up))];
 }

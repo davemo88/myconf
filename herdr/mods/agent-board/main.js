@@ -11,6 +11,7 @@ import { agents, checking, closeOverlay, hc, layout, nextCommand, openOverlay, p
 import { callsigns, hash, pick, pretty } from "./callsign.js";
 import { findLogos, logoHues, logoOf } from "./logos.js";
 import { ninePatch } from "./nine.js";
+import { folded, toggleFold } from "./fold.js";
 import { Flow } from "./flow.js";
 import { hueOf, palette } from "./palette.js";
 import { hint, mix } from "./hint.js";
@@ -21,12 +22,24 @@ const ROW = CARD_HEIGHT + 6;
 const MAX_ROWS = 5; // then it scrolls
 const EDGE = 8;
 const SHIFT = 28;
+const shift = row => row % 2 ? SHIFT : 0;
 const SLIDE_MS = 200;
 const BLOCK = 48, FOLD = { duration: 260, easing: "ease-in-out" }, PRESS = { duration: 70, easing: "ease-out" };
-const PLATE = 34; // the height of the name, and of the block with the logo before it
-const LOGO = 20, LOGOS_MS = 5000; // its size, and how often to look for new ones
+// Who needs you lights up every so often, and every third time shakes too: a nudge
+// that swings out on a spring.
+const CALL_MS = 4000;
+const WIGGLE = { each: 3, by: 1.5, nudge: 120, spring: { response: 270, damping: 0.13 } };
+// The card of a closed agent squeezes shut (1), then the others fill its place (2).
+const LEAVE = { duration: 240, easing: "ease-in" };
+// Two fingers up push the bar away: this far, or this fast (px an event) when they lift.
+const SWIPE = { far: 40, fast: 8 };
+const PLATE = 34; // the height of the blocks with the name and the status
+const CAST = 54; // the height of the picture both are cut from
+const LOGO = 20, LOGOS_MS = 5000; // its size, as the status icon's, and how often to look for new ones
 // The strip above the terminal: a margin, or room for the window buttons.
 const stripHeight = () => window()?.platform === "macos" && !window().fullscreen ? 34 : 8;
+// Waiting, and not the one you are at.
+const needsYou = e => e.state.waiting && !e.agent.focused && !e.gone;
 const isOpen = () => shared("agent-bar")?.open ?? true;
 // Herdr's own space colors, saved where its menus look; red is left to statuses.
 const SPACE_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2"];
@@ -43,6 +56,9 @@ const spaceColor = (t, space) => {
   const color = shared("space.colors")?.[space];
   return /^#[0-9a-f]{6}$/i.test(color) ? color : SPRAY[color] ?? t[color] ?? SPRAY.ansi6;
 };
+// The raised concrete behind a card's name, logo and status, filling its parent.
+const plate = () => ninePatch("mods/agent-board/concrete/raised", { inset: 10, width: 900, height: CAST });
+
 // A photo of cast concrete, filling a card. Images clip to
 // square corners, so the rounded ends are in the pictures: a long left piece,
 // cut to fit, and a right end.
@@ -97,15 +113,6 @@ function findNode(node, id) {
 // Titles can start with the program's own status glyph ("✳ Fix login").
 const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}~/([]+/u, "").trim();
 const oneLine = s => (s ?? "").replace(/\s+/g, " ").trim();
-
-// Spaces whose cards are hidden, by id; their block stays, to bring them back.
-const folded = space => Boolean(shared("agent-bar.folded")?.[space]);
-function toggleFold(space) {
-  const { [space]: was, ...others } = shared("agent-bar.folded") ?? {};
-  const open = new Set(spaces().map(s => s.id));
-  const kept = Object.fromEntries(Object.entries(others).filter(([id]) => open.has(id)));
-  setShared("agent-bar.folded", was ? kept : { ...kept, [space]: true });
-}
 const stop = (_e, cx) => cx.stop_propagation();
 
 export default class AgentBoard extends View {
@@ -119,6 +126,15 @@ export default class AgentBoard extends View {
       this.scroll = ScrollHandle.new();
       cx.timer.every(500, cx => { if (window()?.visible && this.scroll.viewport_size().width !== this.width) cx.notify(); });
       cx.timer.after(30, cx => { this.ready = true; cx.notify(); });
+      let calls = 0;
+      cx.timer.every(CALL_MS, cx => {
+        if (!window()?.visible || !isOpen() || !this.entries(theme()).some(needsYou)) return;
+        this.flow.call(cx);
+        cx.notify();
+        if (++calls % WIGGLE.each) return;
+        this.nudged = true;
+        cx.timer.after(WIGGLE.nudge, cx => { this.nudged = false; cx.notify(); });
+      });
       return;
     }
     this.naming = new Map(); // picked, but maybe not on the terminal yet
@@ -153,6 +169,33 @@ export default class AgentBoard extends View {
     setShared("agent-bar.overlay", this.overlay);
   }
 
+  // The bar follows the fingers. A mouse wheel, which has lines, is left alone.
+  swipe(e, cx) {
+    if (e.delta_lines || !isOpen()) return;
+    const now = Date.now(), idle = now - (this.swipedAt ?? 0) > 150;
+    this.swipedAt = now;
+    if (e.touch_phase === "ended" || e.touch_phase === "cancelled") {
+      this.lifted = true; // what still comes is momentum
+      return this.letGo(cx, e.touch_phase === "ended");
+    }
+    if (e.touch_phase === "started" || idle) this.lifted = false;
+    if (this.lifted) return;
+    // With more rows than fit, up scrolls them first.
+    this.drag ??= { by: 0, last: 0, free: this.scroll.offset().y <= this.height - this.content + 1 };
+    if (!this.drag.free) return;
+    this.drag.last = e.delta.y;
+    this.drag.by = Math.min(0, Math.max(-this.height, this.drag.by + e.delta.y));
+    cx.timer.after(1000, cx => { if (this.swipedAt === now) this.letGo(cx, true); }); // no word of them lifting
+    cx.notify();
+  }
+
+  letGo(cx, meant) {
+    const { by = 0, last = 0 } = this.drag ?? {};
+    this.drag = null;
+    if (meant && by < 0 && (by <= -SWIPE.far || last <= -SWIPE.fast)) run("agent-board.toggle");
+    cx.notify();
+  }
+
   hide() {
     if (this.overlay) closeOverlay(this.overlay);
     this.overlay = null;
@@ -171,6 +214,7 @@ export default class AgentBoard extends View {
   entries(t) {
     const all = terminals();
     const reports = new Map(all.map(x => [x.address, x.report]));
+    const said = new Map(all.map(x => [x.address, x.labels?.said])); // by bin/last-said
     const names = new Map(spaces().flatMap(s => s.tabs).filter(tab => tab.named).map(tab => [tab.id, tab.name]));
     const list = agents(), signs = callsigns();
     const shown = new Set(list.map(a => a.address));
@@ -183,6 +227,7 @@ export default class AgentBoard extends View {
       title: a.pane_name || names.get(a.tab) || clean(a.title) || a.program.name,
       state: stateOf(t, a.status, reports.get(a.address)),
       msg: oneLine(reports.get(a.address)?.msg),
+      said: oneLine(said.get(a.address)),
       helpers: helpersOf(a.address).map(x => ({ address: x.address, state: stateOf(t, x.status, x.report) })),
     }));
   }
@@ -207,15 +252,6 @@ export default class AgentBoard extends View {
       .child(`+${helpers.length}`);
   }
 
-  // How many wait on you, by kind; click for the next one.
-  counts(t, counts) {
-    return v_flex().id("board-next").flex_none().px(5).rounded(6).cursor_pointer()
-      .text_size(11).line_height("14px").hover(s => s.bg(t.hover))
-      .tooltip("Go to the next one waiting on you").on_mouse_down("left", stop).on_click(() => this.next())
-      .children(counts.map(([emoji, n]) => div().flex_none().child(`${emoji} ${n}`)));
-  }
-
-  // A space's logo, or a dot of its spray paint, whose mist reaches past `size`.
   mark(t, space, size) {
     const logo = logoOf(space), mist = size * 0.15;
     return div().relative().flex_none().size(size).child(logo
@@ -233,11 +269,15 @@ export default class AgentBoard extends View {
 
   // A small concrete block with the space's mark on it. Clicking it hides or shows
   // the space's cards; while hidden, it says how many, and if one is waiting.
+  wiggle(el, wanted) {
+    return el.left(wanted && this.nudged ? WIGGLE.by : 0).spring("left", WIGGLE.spring);
+  }
+
   separator(t, group, row) {
     const { space, space_name } = group[0].agent, hidden = folded(space);
     const waiting = group.find(e => e.state.waiting)?.state;
     return h_flex().w(BLOCK).h(CARD_HEIGHT).flex_none().items_center().justify_center().child(
-      div().id(`board-space-${space}-in-${row}`).relative().size(44).cursor_pointer()
+      this.wiggle(div().id(`board-space-${space}-in-${row}`).relative(), hidden && group.some(needsYou)).size(44).cursor_pointer()
         .tooltip(`${hidden ? "Show" : "Hide"} ${space_name} (${group.length})`)
         .on_mouse_down("left", (e, cx) => { stop(e, cx); this.press(space, cx); }).on_click(() => toggleFold(space))
         .top(this.pressed === space ? 3 : 0).transition("top", PRESS)
@@ -246,41 +286,45 @@ export default class AgentBoard extends View {
         .when(hidden, el => el.child(h_flex().absolute().right(-1).bottom(-1).h(17).min_w(17).px(4).gap(2).items_center().justify_center()
           .rounded(9).bg(t.background).border_1().border_color(waiting ? waiting.color : t.border)
           .text_size(10.5).font_bold().text_color(t.foreground)
-          .children(waiting ? [waiting.emoji] : []).child(String(group.length)))));
+          .children(waiting ? [waiting.emoji] : []).child(String(group.filter(e => !e.gone).length))))
+        .children(hint(t, `space:${space}`)));
   }
 
   // The title has the first line to itself; everything that changes is below it.
-  card(t, { agent: a, title, callsign, state, msg, helpers }, many, hidden, row) {
+  card(t, entry, hidden, row, width) {
+    const { agent: a, title, callsign, state, msg, helpers, gone } = entry;
+    // Someone waiting shows how their last message ended: that is where the question is.
+    const ending = state.waiting && entry.said;
+    const sign = () => div().flex_none().font_bold().text_color(mix(t.muted, t.foreground, 0.5)).child(pretty(callsign));
     return (
-      h_flex().id(`board-${a.address}-in-${row}`).relative().w_full().h(CARD_HEIGHT).pl(8).pr(3).gap(7).rounded(11).items_center()
+      this.wiggle(h_flex().id(`board-${a.address}-in-${row}`).relative(), needsYou(entry))
+        .w(gone ? 0 : width).opacity(gone ? 0 : 1).transition("width", gone ? LEAVE : 1).transition("opacity", gone ? LEAVE : 1)
+        .when(Boolean(gone), el => el.overflow_hidden()).flex_none().h(CARD_HEIGHT).pl(8).pr(8).gap(7).rounded(11).items_center()
         .bg(state.loud ? state.color + "2b" : a.focused ? t.selected : t.raised + "80")
         .border_1().border_color(state.loud ? state.color + "80" : t.border)
         .when(!hidden, el => el.hover(s => s.border_color(t.muted)).cursor_pointer()
-          .tooltip([pretty(callsign), title, a.space_name, state.label, msg].filter(Boolean).join(" · "))
+          .tooltip([pretty(callsign), title, a.space_name, state.label, ending || msg].filter(Boolean).join(" · "))
           .on_mouse_down("left", stop).on_click(() => run("pane.focus", { pane: a.pane })))
         .children(concrete(a.address))
         .when(Boolean(state.loud), el => el.child(div().absolute().top(0).left(0).size_full().rounded(10).bg(state.color + "38")))
         .child(v_flex().flex_1().min_w(0).gap(2)
-          // The name, on a raised plate that fits it.
-          .child(h_flex().w_full().min_w(0).gap(3).items_center().child(
-            h_flex().relative().size(PLATE).flex_none().items_center().justify_center()
-              .child(image("mods/agent-board/concrete/status-block.png").absolute().top(0).left(0).size(PLATE))
-              .child(this.mark(t, a.space, LOGO))).child(
-            h_flex().relative().flex_initial().min_w(0).h(PLATE).px(11).items_center()
-              .child(ninePatch("mods/agent-board/concrete/name", { inset: 10, width: 900, height: PLATE }))
-              .child(div().w_full().truncate().text_size(14).line_height(1.4).font_semibold().text_color(t.foreground).child(title))))
-          .child(h_flex().gap(7).items_center().min_w(0).pl(1).text_size(11.5).text_color(t.muted)
-            .child(div().flex_none().font_bold().text_color(mix(t.muted, t.foreground, 0.5)).child(pretty(callsign)))
-            .when(many, el => el.child(div().flex_none().child(a.space_name)))
-            .child(div().flex_1().min_w(0).truncate().child(msg))
+          // The logo and the name, on a raised plate that fits them, and the status on its own.
+          .child(h_flex().w_full().min_w(0).gap(6).items_center().justify_between().child(
+            h_flex().relative().flex_initial().min_w(0).h(PLATE).pl(7).pr(11).gap(7).items_center()
+              .child(plate())
+              .child(this.mark(t, a.space, LOGO))
+              .child(div().flex_initial().min_w(0).truncate().text_size(14).line_height(1.4).font_semibold().text_color(t.foreground).child(title))).child(
+            h_flex().relative().size(PLATE).flex_none().items_center().justify_center().text_size(LOGO - 1)
+              .child(plate())
+              .child(state.emoji || div().text_size(17).text_color(t.muted).opacity(0.5).child(state.glyph ?? "☾"))))
+          .child(h_flex().relative().gap(7).items_center().min_w(0).pl(1).text_size(11.5).text_color(t.muted)
+            .child(sign())
+            .child(ending
+              ? div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_start().child(ending)
+              : div().flex_1().min_w(0).truncate().child(msg))
             .when(helpers.length > 0, el => el.child(this.helperBadge(t, helpers)))
-            .child(div().flex_none().text_color(state.color === t.dim ? t.muted : state.color).when(Boolean(state.loud), el => el.font_semibold()).child(state.label))
-            .child(h_flex().w(24).flex_none().justify_end().child(age(a.since)))))
-        // The status sits on a raised block.
-        .child(h_flex().relative().size(54).flex_none().items_center().justify_center().text_size(26)
-          .child(image("mods/agent-board/concrete/status-block.png").absolute().top(0).left(0).size(54))
-          .child(state.emoji || div().text_size(20).text_color(t.muted).opacity(0.5).child(state.glyph ?? "☾")))
-        .children(hidden ? [] : hint(t, `agent:${a.address}`, 4)));
+            .child(h_flex().w(PLATE).flex_none().justify_center().child(age(a.since))) // under the status
+            .children(hidden || gone ? [] : hint(t, `agent:${a.address}`, sign())))));
   }
 
   // Give each new space the least used color. (Herdr's sidebar does this when shown.)
@@ -313,45 +357,77 @@ export default class AgentBoard extends View {
   // last row with room for all of it, so hiding cards lets later drawers move up whole.
   // Places depend only on what comes before and on a drawer's size when open, so a
   // clicked block stays.
+  // The entries, with those that just closed still in their places for a moment.
+  withLeaving(entries, cx) {
+    const open = new Set(entries.map(e => e.agent.address)), all = [...entries];
+    this.leaving ??= new Map();
+    (this.last ?? []).forEach((e, i, last) => {
+      const { address } = e.agent;
+      if (open.has(address)) return this.leaving.delete(address);
+      if (!this.leaving.has(address)) {
+        this.leaving.set(address, 1);
+        const next = (from, to, ms) => cx.timer.after(ms, cx => {
+          if (this.leaving.get(address) !== from) return; // it is back
+          this.leaving.set(address, to);
+          cx.notify();
+        });
+        next(1, 2, LEAVE.duration + 20);
+        next(2, 3, LEAVE.duration + FOLD.duration + 60);
+      }
+      const gone = this.leaving.get(address);
+      if (gone === 3) return this.leaving.delete(address);
+      const before = all.findIndex(x => x.agent.address === last[i - 1]?.agent.address);
+      all.splice(before + 1, 0, { ...e, gone, agent: { ...e.agent, focused: false } });
+    });
+    return this.last = all;
+  }
+
   place(entries, many) {
     this.width = this.scroll.viewport_size().width;
-    const end = (this.width || 1600) - SHIFT;
+    const width = this.width || 1600, end = width - 2 * SHIFT; // so a full row, centered, can still be staggered
     const w = Math.max(160, Math.floor((end - 2 * BLOCK) / PER_ROW)); // room for two blocks a row
     const drawers = [];
-    let home = 0, cards = 0, used = 0;
-    const fit = width => {
-      if (!used || cards < PER_ROW && used + width <= end) return;
+    // Down to one space, as soon as the last card of the other is gone: no blocks.
+    const lone = new Set(entries.filter(e => e.gone !== 2).map(e => e.agent.space)).size < 2;
+    let home = 0, cards = 0, used = 0, widest = 0;
+    const fit = more => {
+      if (!used || cards < PER_ROW && used + more <= end) return;
       home++; cards = 0; used = 0;
     };
     for (const group of Object.values(Object.groupBy(entries, e => e.agent.space))) {
-      const space = group[0].agent.space, hidden = many && folded(space);
+      const space = group[0].agent.space, hidden = many && !lone && folded(space);
       let drawer = null;
       if (many) {
-        fit(BLOCK + w); // a block stays with its first card
-        drawers.push(drawer = { space, home, hidden, group, cards: [] });
-        used += BLOCK;
+        const block = lone || group.every(e => e.gone === 2) ? 0 : BLOCK;
+        if (block) fit(BLOCK + w); // a block stays with its first card
+        drawers.push(drawer = { space, home, hidden, group, block, cards: [] });
+        used += block;
       }
       for (const e of group) {
-        fit(w);
-        if (drawer?.home !== home) drawers.push(drawer = { space, home, hidden, group: null, cards: [] });
+        if (e.gone !== 2) fit(w);
+        if (drawer?.home !== home) drawers.push(drawer = { space, home, hidden, group: null, block: 0, cards: [] });
         drawer.cards.push(e);
+        if (e.gone === 2) continue;
         cards++; used += w;
+        widest = Math.max(widest, used + shift(home));
       }
     }
+    // The rows are centered together, as they are with nothing folded, so folding moves none.
+    const pad = Math.max(0, Math.floor((width - widest) / 2));
     let row = 0;
     cards = 0; used = 0;
     for (const d of drawers) {
       d.id = `${d.space}-${d.home}`;
-      d.full = d.cards.length * w;
+      d.count = d.cards.filter(e => e.gone !== 2).length;
+      d.full = d.count * w;
       d.row = null; // hidden, with no block to show
       if (d.hidden && !d.group) continue;
-      const block = d.group ? BLOCK : 0;
-      if (used && (cards + d.cards.length > PER_ROW || used + block + d.full > end)) { row++; cards = 0; used = 0; }
+      if (used && (cards + d.count > PER_ROW || used + d.block + d.full > Math.min(end, width - pad - shift(row)))) { row++; cards = 0; used = 0; }
       d.row = row;
-      used += block + (d.hidden ? 0 : d.full);
-      cards += d.hidden ? 0 : d.cards.length;
+      used += d.block + (d.hidden ? 0 : d.full);
+      cards += d.hidden ? 0 : d.count;
     }
-    return { drawers, w, rows: home + 1, shown: row + 1 };
+    return { drawers, w, pad, rows: home + 1, shown: row + 1 };
   }
 
   // Where each drawer was before the last change, for it to slide shut there.
@@ -361,20 +437,29 @@ export default class AgentBoard extends View {
     return this.was ?? now;
   }
 
-  // Where the focused agent's card is in the bar, or its space's block while that is hidden.
-  spot(drawers, w) {
-    const x = {}, focused = agents().find(a => a.focused);
-    if (!focused) return null;
-    let block = null;
+  // What to light: the focused agent's card, and those that need you. While a space is
+  // hidden, its block stands for its cards.
+  spots(drawers, w, pad) {
+    const x = {}, calls = [];
+    let card = null, block = null;
+    const { address, space } = agents().find(a => a.focused) ?? {};
     for (const d of drawers) {
       if (d.row === null) continue;
-      const left = x[d.row] ?? EDGE + (d.row % 2 ? SHIFT : 0), top = 4 + d.row * ROW + this.scroll.offset().y;
-      const cards = left + (d.group ? BLOCK : 0), at = d.cards.findIndex(e => e.agent.address === focused.address);
-      if (d.group && d.space === focused.space) block = { x: left + 2, y: top + 11, w: 44, h: 41, radius: 8 };
-      if (at >= 0 && !d.hidden) return { x: cards + at * w + 3, y: top + 3, w: w - 6, h: CARD_HEIGHT, radius: 11 };
+      const left = x[d.row] ?? EDGE + pad + shift(d.row), top = 4 + d.row * ROW + this.scroll.offset().y;
+      const cards = left + d.block;
+      if (d.block) {
+        const box = { x: left + 2, y: top + 11, w: 44, h: 41, radius: 8, moves: FOLD };
+        if (d.space === space) block = { ...box, of: address };
+        else if (d.hidden && d.group.some(needsYou)) calls.push({ ...box, of: d.space });
+      }
+      if (!d.hidden) d.cards.filter(e => e.gone !== 2).forEach((e, i) => {
+        const box = { x: cards + i * w + 3, y: top + 3, w: w - 6, h: CARD_HEIGHT, radius: 11, moves: FOLD, of: e.agent.address };
+        if (box.of === address) card = box;
+        else if (needsYou(e)) calls.push(box);
+      });
       x[d.row] = cards + (d.hidden ? 0 : d.full);
     }
-    return block;
+    return { spot: card ?? block, calls };
   }
 
   // Changes when you go to another space, tab or agent.
@@ -402,43 +487,44 @@ export default class AgentBoard extends View {
       cx.timer.after(0, () => { this.settle(); this.assign(); this.colorSpaces(); });
       return div().size_full();
     }
-    const counts = ["🛂", "💬", "❌"]
-      .map(emoji => [emoji, entries.filter(e => e.state.waiting && e.state.emoji === emoji).length])
-      .filter(([, n]) => n > 0);
-    const many = new Set(entries.map(e => e.agent.space)).size > 1;
-    const { drawers, rows, w, shown } = this.place(entries, many), was = this.before(drawers);
+    const cards = this.withLeaving(entries, cx), many = new Set(cards.map(e => e.agent.space)).size > 1;
+    const { drawers, rows, w, pad, shown } = this.place(cards, many), was = this.before(drawers);
     const height = Math.min(MAX_ROWS, shown) * ROW + 8;
+    this.height = height;
+    const { spot, calls } = this.ready ? this.spots(drawers, w, pad) : { spot: null, calls: [] };
+    this.content = shown * ROW + 8;
+    // For hints: links under the bar get none.
+    const bottom = (window()?.fullscreen ? 0 : stripHeight()) + height;
+    if (shared("agent-bar.bottom") !== bottom) cx.timer.after(0, () => setShared("agent-bar.bottom", bottom));
     // Where things go is animated once the bar has been measured.
     const moving = (el, ...properties) => this.ready ? properties.reduce((el, p) => el.transition(p, FOLD), el) : el;
-    return moving(div().id("board-frame").relative().w_full().h(height).overflow_hidden(), "height").child(
+    return moving(div().id("board-frame").relative().w_full().h(height).overflow_hidden()
+      .on_scroll_wheel((e, cx) => this.swipe(e, cx)), "height").child(
       h_flex().id("board-bar").absolute().left(0).w_full().h_full()
-        .top(this.ready && isOpen() ? 0 : -height).transition("top", { duration: SLIDE_MS, easing: "ease-out" })
+        .top(this.ready && isOpen() ? this.drag?.by ?? 0 : -height).transition("top", this.drag ? 1 : { duration: SLIDE_MS, easing: "ease-out" })
         .bg(t.chrome).on_mouse_down("left", (e, cx) => { stop(e, cx); this.flow.hold(cx); })
-        .on_window_mouse_up("left", (_e, cx) => this.flow.release(cx)).pl(EDGE).pr(10).gap(6).items_start().text_size(12.5)
-        .child(this.flow.draw(cx, this.colors(t), this.whereabouts(), this.ready ? this.spot(drawers, w) : null))
+        .on_window_mouse_up("left", (_e, cx) => this.flow.release(cx)).px(EDGE).items_start().text_size(12.5)
+        .child(this.flow.draw(cx, this.colors(t), this.whereabouts(), spot, calls))
         .child(v_flex().id("board-rows").flex_1().min_w(0).h_full().py(4).overflow_y_scroll().track_scroll(this.scroll)
-          .when(!entries.length, el => el.child(div().px(8).py(9).text_size(12).text_color(t.dim).child("No agents open.")))
+          .when(!cards.length, el => el.child(div().px(8).py(9).text_size(12).text_color(t.dim).child("No agents open.")))
           // Only widths move, and the layout carries the rest of the row. A drawer has a slot
           // in every row it can be in (ids must differ, or they share an animation), and slides shut in one and open in another. Its cards
           // hang from its right end, so they slide behind what is before them at full size.
           .children(Array.from({ length: rows }, (_, r) => moving(
-            h_flex().id(`board-row-${r}`).h(r < shown ? ROW : 0).flex_none().items_start().overflow_hidden().pl(r % 2 ? SHIFT : 0), "height")
+            h_flex().id(`board-row-${r}`).h(r < shown ? ROW : 0).flex_none().items_start().overflow_hidden(), "height")
+            .child(moving(div().id(`board-pad-${r}`).flex_none().h(ROW).w(pad + shift(r)), "width"))
             .children(drawers.filter(d => r <= d.home).flatMap(d => {
               const here = d.row === r, drawn = here || was.get(d.id) === r, open = here && !d.hidden;
               const slot = (name, width) => moving(div().id(`board-${name}-${d.id}-in-${r}`).relative().flex_none().w(width).h(ROW).overflow_hidden(), "width");
               return [
-                ...(d.group ? [slot("block", here ? BLOCK : 0)
+                ...(d.group ? [slot("block", here ? d.block : 0)
                   .children(drawn ? [div().absolute().top(3).right(0).child(this.separator(t, d.group, r))] : [])] : []),
-                slot("drawer", open ? d.full : 0).children(drawn ? [h_flex().absolute().top(0).right(0).w(d.full).h(ROW)
-                  .children(d.cards.map(e => div().w(w).h(ROW).flex_none().px(3).py(3).child(this.card(t, e, many, !open, r))))] : []),
+                slot("drawer", open ? d.full : 0).children(drawn ? [
+                  // While a gap closes, what is before it stays.
+                  (d.count < d.cards.length ? h_flex().left(0).w(d.cards.length * w) : h_flex().right(0).w(d.full)).absolute().top(0).h(ROW)
+                    .children(d.cards.map(e => moving(h_flex().id(`board-place-${e.agent.address}-in-${r}`).w(e.gone === 2 ? 0 : w), "width")
+                      .h(ROW).flex_none().overflow_hidden().justify_center().py(3).child(this.card(t, e, !open, r, w - 6))))] : []),
               ];
-            })))))
-        // Fixed width too: the cards keep theirs when a count comes or goes.
-        .child(v_flex().w(40).pt(3).flex_none().items_center()
-          .child(h_flex().id("board-settings").relative().size(24).flex_none().items_center().justify_center().rounded(6)
-            .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Settings")
-            .on_mouse_down("left", stop).on_click(() => run("app.settings"))
-            .child(svg("mods/workspace-chrome/settings.svg").size(15)).children(hint(t, "settings", -20)))
-          .when(counts.length > 0, el => el.child(this.counts(t, counts)))));
+            }))))));
   }
 }

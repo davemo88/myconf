@@ -1,3 +1,4 @@
 *.d.ts
 jsconfig.json
 hints/hint.js
+hints/fold.js

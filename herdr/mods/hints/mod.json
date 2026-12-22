@@ -1,7 +1,7 @@
 {
   "place": "none",
   "title": "Hints",
-  "overlay": { "kind": "popup", "at": "top", "offset": 440, "width": 520 },
+  "overlay": { "kind": "window", "at": { "x": 0, "y": 0 }, "width": 1, "height": 1, "frame": "none" },
   "palette": [
     { "title": "Show hints", "command": "mod.open", "args": { "name": "hints" }, "words": "jump link letters keyboard" }
   ]

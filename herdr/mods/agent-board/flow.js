@@ -26,8 +26,10 @@ const STRANDS = { across: 389000, down: 213000, breathe: 77000 };
 
 // The light under the card you are on: a bright rim, and a glow in rings [reach, alpha].
 const GLIDE = { duration: 420, easing: "ease-in-out" };
-const RIM = 1.5, GLOW = [[24, "0d"], [18, "13"], [13, "1a"], [9, "23"], [6, "30"], [3.5, "44"]];
-const BRIGHT = 220; // of 255: its strongest channel
+// The same light flares up under those that need you, and fades.
+const CALL = { rise: 180, stay: 350, fall: 1900 };
+const RIM = [1.5, "c8"], GLOW = [[13, "0b"], [10, "10"], [7.5, "16"], [5, "1e"], [3, "2c"]];
+const BRIGHT = 195; // of 255: its strongest channel
 const AHEAD = 25000; // ms: it takes the colors the bands will have by then
 
 const gradient = (from, to) => globalThis.window.paint_path(
@@ -66,7 +68,7 @@ function bright(color) {
 // The rim and glow, in the colors the bands are about to have along the card.
 function light(colors, { x, w, h, radius }, ms) {
   const half = Math.round(w / 2), [from, middle, to] = [x, x + half, x + w].map(at => bright(colorAt(colors, at, ms + AHEAD)));
-  return [...GLOW, [RIM, "ff"]].flatMap(([reach, alpha]) => [true, false].map(left => {
+  return [...GLOW, RIM].flatMap(([reach, alpha]) => [true, false].map(left => {
     const wide = (left ? half : w - half) + reach, tall = h + 2 * reach;
     return globalThis.window.paint_path(end(left, wide, tall, radius + reach),
       Background.linear_gradient(90, (left ? from : middle) + alpha, (left ? middle : to) + alpha))
@@ -127,8 +129,14 @@ export class Flow {
   }
 
   // Call from render. `colors` are two or more, as #rrggbb; `place` is where the person is,
-  // and `spot` the box { x, y, w, h, radius } to light from below, if any.
-  draw(cx, colors, place, spot) {
+  // and `spot` the box { x, y, w, h, radius } to light from below, if any:
+  // `of` says whose it is, and `moves` how cards move.
+  // `calls` are such boxes too, for those that need you.
+  draw(cx, colors, place, spot, calls = []) {
+    // It glides to another agent, and keeps up with a card that is moved.
+    const was = this.spot;
+    if (spot && was && ["x", "y", "w", "h"].some(k => spot[k] !== was[k])) this.glide = spot.of === was.of ? spot.moves : GLIDE;
+    this.spot = spot;
     if (this.place !== undefined && this.place !== place) this.pulse(cx);
     this.place = place;
     const key = colors.join();
@@ -154,10 +162,24 @@ export class Flow {
           .left(i ? this.move.to - RANGE : -this.move.to).transition("left", { duration: Math.round(this.move.duration), easing: this.move.easing })
           .child(div().id(`flow-${name}`).absolute().bottom(0).w(2 * WIDTH).h(HEIGHT).loop("left", drift)
             .children([0, WIDTH].map(left => image(`mods/agent-board/flow/${name}.webp`).absolute().top(0).left(left).w(WIDTH).h(HEIGHT)))))))
-      .children(spot ? [["left", "top", "width", "height"].reduce((el, side) => el.transition(side, GLIDE),
-        div().id("flow-light").absolute().left(spot.x).top(spot.y).w(spot.w).h(spot.h))
-        .children(this.looks.map(look => div().id(`flow-light-${look.id}`).absolute().top(0).left(0).size_full()
+      .children(calls.map(box => this.lamp(`call-${box.of}`, box, box.moves, el => el.opacity(this.calling ? 1 : 0)
+        .transition("opacity", { duration: this.calling ? CALL.rise : CALL.fall, easing: "ease-out" }))))
+      .children(spot ? [this.lamp("light", spot, this.glide ?? GLIDE)] : []);
+  }
+
+  // Light those that need you for a moment.
+  call(cx) {
+    this.calling = true;
+    cx.timer.after(CALL.stay, cx => { this.calling = false; cx.notify(); });
+  }
+
+  // The light under a box, which follows it.
+  lamp(name, box, moves, pulse = el => el) {
+    return ["left", "top", "width", "height"].reduce((el, side) => el.transition(side, moves),
+      div().id(`flow-${name}`).absolute().left(box.x).top(box.y).w(box.w).h(box.h))
+      .child(pulse(div().id(`flow-${name}-pulse`).absolute().top(0).left(0).size_full())
+        .children(this.looks.map(look => div().id(`flow-${name}-${look.id}`).absolute().top(0).left(0).size_full()
           .opacity(look.shown ? 1 : 0).transition("opacity", { duration: FADE, easing: "ease-in-out" })
-          .children(light(look.colors, spot, Date.now() - look.since))))] : []);
+          .children(light(look.colors, box, Date.now() - look.since)))));
   }
 }
