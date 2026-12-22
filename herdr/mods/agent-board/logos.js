@@ -4,6 +4,7 @@
 // named by its contents, since a changed picture under an old name isn't reread.
 
 import { checking, exec, setShared, shared, spaces } from "herdr";
+import { mainHues } from "./palette.js";
 
 const FIND = `
 store="$HOME/.config/herdr-app/space-logos"
@@ -23,7 +24,14 @@ while [ $# -ge 3 ]; do
   done
 done`;
 
+// A picture at 24 by 24, as the hex of its pixels (a 32-bit BMP after its 138-byte header).
+const PIXELS = `
+small=$(mktemp -d) && trap 'rm -rf "$small"' EXIT
+sips -z 24 24 -s format bmp "$HOME/.config/herdr-app/$1" --out "$small/logo.bmp" >/dev/null && xxd -p -s 138 "$small/logo.bmp" | tr -d '\\n'`;
+
 export const logoOf = space => shared("space.logos")?.[space];
+// Its main hues; none if it has no logo, or a gray one.
+export const logoHues = space => shared("space.logo-hues")?.[logoOf(space)] ?? [];
 
 export async function findLogos() {
   if (checking()) return;
@@ -32,4 +40,12 @@ export async function findLogos() {
   if (code !== 0) throw new Error(`Looking for space logos: ${stderr}`);
   const found = Object.fromEntries(stdout.trim().split("\n").filter(Boolean).map(line => line.split(" ")));
   if (JSON.stringify(found) !== JSON.stringify(shared("space.logos") ?? {})) setShared("space.logos", found);
+
+  const hues = shared("space.logo-hues") ?? {}, logos = Object.values(found);
+  if (logos.every(logo => hues[logo]) && Object.keys(hues).length === new Set(logos).size) return;
+  setShared("space.logo-hues", Object.fromEntries(await Promise.all(logos.map(async logo => {
+    if (hues[logo]) return [logo, hues[logo]];
+    const { code, stdout } = await exec("/bin/sh", ["-c", PIXELS, "pixels", logo]);
+    return [logo, code === 0 ? mainHues(stdout.trim()) : []]; // unreadable: the space's paint does
+  }))));
 }

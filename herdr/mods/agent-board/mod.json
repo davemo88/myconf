@@ -11,6 +11,11 @@
       "title": "Show or hide the agent bar",
       "command": "agent-board.toggle",
       "words": "sidebar top bar agents"
+    },
+    {
+      "title": "Hide or show this space's agents",
+      "command": "agent-board.fold",
+      "words": "fold collapse space agents"
     }
   ]
 }
