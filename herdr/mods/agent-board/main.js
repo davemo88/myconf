@@ -110,7 +110,7 @@ const stop = (_e, cx) => cx.stop_propagation();
 
 export default class AgentBoard extends View {
   init(_props, cx) {
-    cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
+    cx.timer.every(5000, cx => { if (window()?.visible && agents().length) cx.notify(); }); // ages, and the light's colors
     this.over = Boolean(props()?.over);
     if (this.over) {
       // Drawn once above the edge first, so there is something to slide from.

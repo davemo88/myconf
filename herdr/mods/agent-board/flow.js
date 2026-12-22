@@ -28,6 +28,7 @@ const STRANDS = { across: 389000, down: 213000, breathe: 77000 };
 const GLIDE = { duration: 420, easing: "ease-in-out" };
 const RIM = 1.5, GLOW = [[24, "0d"], [18, "13"], [13, "1a"], [9, "23"], [6, "30"], [3.5, "44"]];
 const BRIGHT = 220; // of 255: its strongest channel
+const AHEAD = 25000; // ms: it takes the colors the bands will have by then
 
 const gradient = (from, to) => globalThis.window.paint_path(
   PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build(),
@@ -62,9 +63,9 @@ function bright(color) {
   return "#" + parts.map(part => Math.round(part * gain).toString(16).padStart(2, "0")).join("");
 }
 
-// The rim and glow, in the colors the bands have along the card.
+// The rim and glow, in the colors the bands are about to have along the card.
 function light(colors, { x, w, h, radius }, ms) {
-  const half = Math.round(w / 2), [from, middle, to] = [x, x + half, x + w].map(at => bright(colorAt(colors, at, ms)));
+  const half = Math.round(w / 2), [from, middle, to] = [x, x + half, x + w].map(at => bright(colorAt(colors, at, ms + AHEAD)));
   return [...GLOW, [RIM, "ff"]].flatMap(([reach, alpha]) => [true, false].map(left => {
     const wide = (left ? half : w - half) + reach, tall = h + 2 * reach;
     return globalThis.window.paint_path(end(left, wide, tall, radius + reach),
