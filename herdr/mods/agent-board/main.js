@@ -23,7 +23,8 @@ const EDGE = 8;
 const SHIFT = 28;
 const SLIDE_MS = 200;
 const BLOCK = 48, FOLD = { duration: 260, easing: "ease-in-out" }, PRESS = { duration: 70, easing: "ease-out" };
-const LOGO = 30, LOGOS_MS = 5000; // its size, and how often to look for new ones
+const PLATE = 34; // the height of the name, and of the block with the logo before it
+const LOGO = 20, LOGOS_MS = 5000; // its size, and how often to look for new ones
 // The strip above the terminal: a margin, or room for the window buttons.
 const stripHeight = () => window()?.platform === "macos" && !window().fullscreen ? 34 : 8;
 const isOpen = () => shared("agent-bar")?.open ?? true;
@@ -66,7 +67,10 @@ function stateOf(t, status, report) {
   switch (status) {
     case "blocked": return { label: BLOCKED[report?.kind] ?? "Needs you", color: t.blocked,
       emoji: report?.kind === "permission" ? "🛂" : "💬", loud: true, waiting: true };
-    case "working": return { label: "Working", color: t.working, emoji: "🚧" };
+    case "working":
+      // Claude Code can say "working" after its turn, for a shell it left running.
+      if (/^\d+ shells? still running$/i.test(oneLine(report?.msg))) return { label: "Background", color: t.dim, emoji: "", glyph: "⚙\uFE0E" };
+      return { label: "Working", color: t.working, emoji: "🚧" };
     case "done": return { label: "Finished", color: t.done, emoji: "💬", waiting: true };
     default: return { label: "Idle", color: t.dim, emoji: "" };
   }
@@ -213,7 +217,7 @@ export default class AgentBoard extends View {
   mark(t, space, size) {
     const logo = logoOf(space), mist = size * 0.15;
     return div().relative().flex_none().size(size).child(logo
-      ? image(logo).absolute().top(0).left(0).size(size).rounded(6)
+      ? image(logo).absolute().top(0).left(0).size(size).rounded(size / 5)
       : svg("mods/agent-board/paint/dot.svg").absolute().top(-mist).left(-mist).size(size + 2 * mist)
         .text_color(mix(spaceColor(t, space), t.background, 0.25)));
   }
@@ -256,9 +260,12 @@ export default class AgentBoard extends View {
         .when(Boolean(state.loud), el => el.child(div().absolute().top(0).left(0).size_full().rounded(10).bg(state.color + "38")))
         .child(v_flex().flex_1().min_w(0).gap(2)
           // The name, on a raised plate that fits it.
-          .child(h_flex().w_full().min_w(0).gap(3).items_center().child(this.mark(t, a.space, LOGO)).child(
-            h_flex().relative().flex_initial().min_w(0).h(LOGO + 4).px(11).items_center()
-              .child(ninePatch("mods/agent-board/concrete/name", { inset: 10, width: 900, height: LOGO + 4 }))
+          .child(h_flex().w_full().min_w(0).gap(3).items_center().child(
+            h_flex().relative().size(PLATE).flex_none().items_center().justify_center()
+              .child(image("mods/agent-board/concrete/status-block.png").absolute().top(0).left(0).size(PLATE))
+              .child(this.mark(t, a.space, LOGO))).child(
+            h_flex().relative().flex_initial().min_w(0).h(PLATE).px(11).items_center()
+              .child(ninePatch("mods/agent-board/concrete/name", { inset: 10, width: 900, height: PLATE }))
               .child(div().w_full().truncate().text_size(14).line_height(1.4).font_semibold().text_color(t.foreground).child(title))))
           .child(h_flex().gap(7).items_center().min_w(0).pl(1).text_size(11.5).text_color(t.muted)
             .child(div().flex_none().font_bold().text_color(mix(t.muted, t.foreground, 0.5)).child(pretty(callsign)))
@@ -270,7 +277,7 @@ export default class AgentBoard extends View {
         // The status sits on a raised block.
         .child(h_flex().relative().size(54).flex_none().items_center().justify_center().text_size(26)
           .child(image("mods/agent-board/concrete/status-block.png").absolute().top(0).left(0).size(54))
-          .child(state.emoji || div().text_size(20).text_color(t.muted).opacity(0.5).child("☾")))
+          .child(state.emoji || div().text_size(20).text_color(t.muted).opacity(0.5).child(state.glyph ?? "☾")))
         .children(hidden ? [] : hint(t, `agent:${a.address}`, 4)));
   }
 
