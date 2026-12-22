@@ -1,11 +1,11 @@
 // Hint mode: every target gets a letter, agents the start of their callsign;
-// typing it goes there. Panels draw the
-// letters on themselves (hint.js); this overlay takes the keyboard and lists
-// what has no place on screen, such as links in the terminal.
+// typing it goes there. Panels draw the letters
+// on themselves (hint.js); this overlay takes the keyboard and lists
+// the links in the terminal, which can't carry a letter.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, checking, closeOverlay, exec, focused, notify, panes, props, run, setShared, shared, spaces, terminalRows, terminals, theme } from "herdr";
-import { callsigns, initials, pretty } from "./callsign.js";
+import { callsigns, initials } from "./callsign.js";
 import { keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
@@ -44,35 +44,23 @@ async function openLink(url) {
   if (result.code !== 0) notify({ title: "Couldn't open the link", body: result.stderr, level: "error" });
 }
 
+// Only what is on screen: open cards, panes side by side, links in the terminal.
 function collect() {
-  const bar = shared("agent-bar")?.open ?? true;
-  const withAgent = new Set(agents().map(a => a.tab));
+  const bar = shared("agent-bar")?.open ?? true, folded = shared("agent-bar.folded") ?? {};
+  // With one space there is nothing to fold (as in agent-board).
+  const many = new Set(agents().map(a => a.space)).size > 1;
   const active = spaces().find(s => s.active);
   const shown = panes().filter(p => p.tab === active?.tabs.find(tab => tab.active)?.id);
   const goTo = (key, command, args) => ({ key, act: () => run(command, args) });
   const signs = callsigns();
   const starts = initials([...signs.values()]);
-  const agentTargets = agents().map(a => ({
-    label: starts.get(signs.get(a.address)),
-    ...goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane }),
-    listed: bar ? null : [pretty(signs.get(a.address)), a.space_name, a.title || a.program.name].filter(Boolean).join(" · "),
-  }));
   return [
-    ...agentTargets,
-    // Agents are the way to their own tabs; the rest (shells, editors) show only here.
-    ...spaces().flatMap(s => s.tabs.filter(tab => !withAgent.has(tab.id)).map(tab => ({
-      key: `tab:${tab.id}`,
-      act: () => { run("space.select", { id: s.id }); run("tab.select", { id: tab.id }); },
-      listed: `Tab · ${s.name} · ${tab.named ? tab.name : panes().find(p => p.tab === tab.id)?.title || tab.name}`,
-    }))),
+    ...(bar ? agents().filter(a => !(many && folded[a.space])).map(a => ({
+      label: starts.get(signs.get(a.address)),
+      ...goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane }),
+    })) : []),
     ...(shown.length > 1 ? shown.map(p => goTo(`pane:${p.pane}`, "pane.focus", { pane: p.pane })) : []),
-    ...spaces().map(s => ({
-      ...goTo(`space:${s.id}`, "space.select", { id: s.id }),
-      listed: `Space · ${s.name}${s.machine ? ` (${s.machine})` : ""}`,
-    })),
     ...links().map(url => ({ key: `link:${url}`, act: () => openLink(url), listed: url })),
-    { ...goTo("new-tab", "tab.new"), listed: "New tab" },
-    { ...goTo("new-space", "space.new"), listed: "New space" },
     ...(bar ? [goTo("settings", "app.settings")] : []),
   ];
 }

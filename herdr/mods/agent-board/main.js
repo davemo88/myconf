@@ -141,6 +141,8 @@ export default class AgentBoard extends View {
     setShared("agent-bar", { open });
     if (open) this.show();
     else cx.timer.after(SLIDE_MS + 50, () => { if (!isOpen()) this.hide(); });
+    // Hints come and go with it. The command closes them when they are already up.
+    if (open !== Boolean(shared("hints"))) run("mod.open", { name: "hints" });
   }
 
   show() {
