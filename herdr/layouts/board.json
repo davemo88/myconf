@@ -194,16 +194,34 @@
   "children": [
     {
       "id": "agent-bar",
-      "type": "block",
-      "content": {
-        "mod": "agent-board"
-      },
+      "type": "row",
+      "children": [
+        {
+          "id": "chuggy-bar",
+          "type": "block",
+          "content": {
+            "mod": "chuggy-bar"
+          },
+          "window_drag": true
+        },
+        {
+          "id": "agent-strip",
+          "type": "block",
+          "content": {
+            "mod": "agent-board"
+          },
+          "size": {
+            "px": 8
+          },
+          "window_drag": true
+        }
+      ],
       "size": {
         "px": 8
       },
       "min": 8,
       "max": 34,
-      "window_drag": true
+      "resizable": false
     },
     {
       "id": "work",

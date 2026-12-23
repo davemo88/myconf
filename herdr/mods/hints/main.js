@@ -8,12 +8,13 @@ import { callsigns, initials } from "./callsign.js";
 import { clickables, forget, offer } from "./clickables.js";
 import { folded, toggleFold } from "./fold.js";
 import { sessions } from "./sessions.js";
+import { chips, openTicket, openTickets, projectSpace, showAgents, ticketCards, ticketsShown } from "./tickets.js";
 import { KEY_HEIGHT, keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
 const MAX_LINKS = 12;
 const DRAW_MS = 50; // other mods draw once more, to be asked what can be clicked
-const HOLD_MS = 110; // the last key is seen going down before the jump
+const HOLD_MS = 140; // the last key, and what it is on, are seen going down before the jump
 const URL = /https?:\/\/[^\s<>"'`│┃|]+/g;
 
 // Labels for everything but agents, none starting like one in `used`: single
@@ -86,8 +87,9 @@ function collect() {
   const clicks = clickables();
   if (clicks.over) return clicks.targets;
   const bar = shared("agent-bar")?.open ?? true;
-  // With one space there is nothing to fold (as in agent-board).
-  const cards = sessions(), inBar = [...new Set(cards.map(a => a.space))], many = inBar.length > 1;
+  // With one space there is nothing to fold, but an epic always has its block (as in agent-board).
+  const byTicket = ticketsShown();
+  const cards = byTicket ? ticketCards() : sessions(), inBar = [...new Set(cards.map(a => a.space))], many = byTicket || inBar.length > 1;
   const active = spaces().find(s => s.active);
   const shown = panes().filter(p => p.tab === active?.tabs.find(tab => tab.active)?.id);
   const goTo = (key, command, args) => ({ key, act: () => run(command, args) });
@@ -96,8 +98,13 @@ function collect() {
   return [
     ...(bar ? cards.filter(a => !(many && folded(a.space))).map(a => ({
       label: a.plain ? undefined : starts.get(signs.get(a.address)),
-      ...goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane }),
+      ...(a.ticket ? { key: a.address, act: () => openTicket(a.ticket.ticket) } : goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane })),
     })) : []),
+    ...(bar && !byTicket && inBar.includes(projectSpace()) && !(many && folded(projectSpace())) ? [
+      { key: "bar:tickets", act: openTickets },
+      ...chips().shown.map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
+    ] : []),
+    ...(bar && byTicket ? ["bar:space", "bar:tickets"].map(key => ({ key, act: showAgents })) : []),
     ...(bar && many ? inBar.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
     ...(shown.length > 1 ? shown.map(p => goTo(`pane:${p.pane}`, "pane.focus", { pane: p.pane })) : []),
     ...(shown.length === 1 ? links(shown[0], bar ? shared("agent-bar.bottom") ?? 0 : 0) : [])
@@ -145,7 +152,7 @@ export default class Hints extends View {
 
 
   publish() {
-    setShared("hints", { typed: this.typed, up: this.up, labels: Object.fromEntries(this.targets.map(x => [x.key, x.label])) });
+    setShared("hints", { typed: this.typed, up: this.up, pressed: this.chosen?.key, labels: Object.fromEntries(this.targets.map(x => [x.key, x.label])) });
   }
 
   leave() {

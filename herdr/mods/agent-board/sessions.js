@@ -10,10 +10,11 @@ export function sessions() {
   const places = new Map(spaces().flatMap(s => s.tabs.map(tab => [tab.id, s])));
   for (const p of panes()) {
     const space = places.get(p.tab);
-    if (!p.terminal || !space || seen.has(p.terminal)) continue;
-    seen.add(p.terminal);
-    out.push(known.get(p.terminal) ?? {
-      plain: true, address: p.terminal, pane: p.pane, tab: p.tab, space: space.id, space_name: space.name,
+    const id = p.mod === "chuggy-ticket" ? `window:${p.pane}` : p.terminal; // a ticket's window has a card too
+    if (!id || !space || seen.has(id)) continue;
+    seen.add(id);
+    out.push(known.get(id) ?? {
+      plain: true, mod: p.mod, address: id, pane: p.pane, tab: p.tab, space: space.id, space_name: space.name,
       program: p.program, title: p.title, pane_name: p.name, focused: p.focused, cwd: p.cwd, branch: p.branch, since: null,
     });
   }

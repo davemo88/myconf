@@ -38,6 +38,7 @@
     "cmd-/": "app.help",
     "cmd-shift-/": "app.help",
     "cmd-b": "agent-board.toggle",
+    "cmd-shift-f": "agent-board.tickets",
     "cmd-j": "agent-board.next",
     "cmd-=": "app.zoom_in",
     "cmd-+": "app.zoom_in",
@@ -64,7 +65,7 @@
   },
   "terminal": {
     "cmd-f": "mod.open:hints",
-    "cmd-shift-f": "terminal.search",
+    "cmd-shift-f": "agent-board.tickets",
     "cmd-a": "terminal.select_all",
     "cmd-c": "terminal.copy",
     "cmd-v": "terminal.paste",

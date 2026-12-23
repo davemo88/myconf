@@ -5,7 +5,6 @@
 // when the colors change, and then the new ones fade in over the old.
 
 import { Background, PathBuilder, div, image } from "gpui-kit";
-import { mix } from "./hint.js";
 
 const WIDTH = 3600, HEIGHT = 360; // the clouds' size; they hang from the bar's bottom
 const BAND = 620, BANDS = 8;
@@ -33,11 +32,11 @@ const EDGE = { color: "#0a0603", wide: 260, tall: 36, alpha: "90" };
 
 // The light under the card you are on: a bright rim, and a glow in rings [reach, alpha].
 const GLIDE = { duration: 420, easing: "ease-in-out" };
+const PANES = 16;
 // The same light flares up under those that need you, and fades.
 const CALL = { rise: 180, stay: 350, fall: 1900 };
 const RIM = [1.5, "c8"], GLOW = [[13, "0b"], [10, "10"], [7.5, "16"], [5, "1e"], [3, "2c"]];
-const BRIGHT = 195; // of 255: its strongest channel
-const AHEAD = 25000; // ms: it takes the colors the bands will have by then
+const BRIGHT = 215; // of 255: its strongest channel
 
 const gradient = (from, to, angle = 90) => globalThis.window.paint_path(
   PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build(),
@@ -72,38 +71,19 @@ const glass = scan => {
     .child(div().absolute().top(0).left(0).w_full().h(EDGE.tall).child(gradient(dark, clear, 180)));
 };
 
-// About the color the bands have at `x`, `ms` after they were first drawn.
-function colorAt(colors, x, ms) {
-  const turn = 2 * ms / COLORS.period % 2, t = turn < 1 ? turn : 2 - turn;
-  const at = (x - COLORS.to * t * t * (3 - 2 * t)) / BAND, i = Math.floor(at);
-  return mix(colors[i % colors.length], colors[(i + 1) % colors.length], at - i);
-}
-
-// One end of a rounded box, the left or the right, `w` by `h`.
-function end(left, w, h, r) {
-  const path = PathBuilder.fill();
-  return (left
-    ? path.move_to(r, 0).line_to(w, 0).line_to(w, h).line_to(r, h).arc_to(r, r, 0, false, true, 0, h - r).line_to(0, r).arc_to(r, r, 0, false, true, r, 0)
-    : path.move_to(0, 0).line_to(w - r, 0).arc_to(r, r, 0, false, true, w, r).line_to(w, h - r).arc_to(r, r, 0, false, true, w - r, h).line_to(0, h)
-  ).close().build();
-}
-
 // The same color, as strong as the highlight is.
 function bright(color) {
   const parts = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)), gain = BRIGHT / Math.max(1, ...parts);
   return "#" + parts.map(part => Math.round(part * gain).toString(16).padStart(2, "0")).join("");
 }
 
-// The rim and glow, in the colors the bands are about to have along the card.
-function light(colors, { x, w, h, radius }, ms) {
-  const half = Math.round(w / 2), [from, middle, to] = [x, x + half, x + w].map(at => bright(colorAt(colors, at, ms + AHEAD)));
-  return [...GLOW, RIM].flatMap(([reach, alpha]) => [true, false].map(left => {
-    const wide = (left ? half : w - half) + reach, tall = h + 2 * reach;
-    return globalThis.window.paint_path(end(left, wide, tall, radius + reach),
-      Background.linear_gradient(90, (left ? from : middle) + alpha, (left ? middle : to) + alpha))
-      .absolute().top(-reach).left(left ? -reach : half).w(wide).h(tall);
-  }));
-}
+// What you press goes down, and its light with it.
+export const PRESS = { duration: 70, easing: "ease-out" };
+// The rim and glow of a card, in its space's color.
+const glow = (color, radius) => [...GLOW, RIM].map(([reach, alpha]) => div().absolute().top(-reach).left(-reach).right(-reach).bottom(-reach)
+  .rounded(radius + reach).bg(bright(color) + alpha));
+
+const light = (id, color, { radius, sunk }) => div().id(`${id}-light`).absolute().left(0).size_full().top(sunk).transition("top", PRESS).children(glow(color, radius));
 
 export class Flow {
   beam = { id: 0, moving: false };
@@ -159,10 +139,11 @@ export class Flow {
   }
 
   // Call from render. `colors` are two or more, as #rrggbb; `place` is where the person is,
-  // and `spot` the box { x, y, w, h, radius } to light from below, if any:
+  // and `spot` the box { x, y, w, h, radius, sunk } to light from below, if any:
   // `of` says whose it is, and `moves` how cards move.
-  // `calls` are such boxes too, for those that need you.
-  draw(cx, colors, place, spot, calls = []) {
+  // `calls` are such boxes too, for those that need you. `sheets` lie under the lights,
+  // and `panes` { x, y, w, h, color } split the bar between the spaces, to color the light.
+  draw(cx, colors, place, spot, calls = [], sheets = [], panes = []) {
     // It glides to another agent, and keeps up with a card that is moved.
     const was = this.spot;
     if (spot && was && ["x", "y", "w", "h"].some(k => spot[k] !== was[k])) this.glide = spot.of === was.of ? spot.moves : GLIDE;
@@ -171,7 +152,7 @@ export class Flow {
     this.place = place;
     const key = colors.join();
     if (this.looks.at(-1)?.key !== key) {
-      const look = { key, colors, id: (this.looks.at(-1)?.id ?? 0) + 1, shown: !this.looks.length, since: Date.now() };
+      const look = { key, colors, id: (this.looks.at(-1)?.id ?? 0) + 1, shown: !this.looks.length };
       this.looks.push(look);
       if (!look.shown) {
         // Drawn once unseen first, so there is something to fade from.
@@ -193,9 +174,18 @@ export class Flow {
           .child(div().id(`flow-${name}`).absolute().bottom(0).w(2 * WIDTH).h(HEIGHT).loop("left", drift)
             .children([0, WIDTH].map(left => image(`mods/agent-board/flow/${name}.webp`).absolute().top(0).left(left).w(WIDTH).h(HEIGHT)))))))
       .child(glass(this.beam))
+      .children(sheets)
       .children(calls.map(box => this.lamp(`call-${box.of}`, box, box.moves, el => el.opacity(this.calling ? 1 : 0)
-        .transition("opacity", { duration: this.calling ? CALL.rise : CALL.fall, easing: "ease-out" }))))
-      .children(spot ? [this.lamp("light", spot, this.glide ?? GLIDE)] : []);
+        .transition("opacity", { duration: this.calling ? CALL.rise : CALL.fall, easing: "ease-out" })).child(light(`flow-call-${box.of}`, box.color, box))))
+      // The light is one, behind the spaces: what of it is behind each has that one's color,
+      // so it changes as it crosses from one to the next. There are always as many panes,
+      // for the light to be on its way in all of them.
+      .children(spot ? Array.from({ length: PANES }, (_, i) => {
+        const { x = 0, y = 0, w = 0, h = 0, color } = panes[i] ?? {};
+        return div().id(`flow-pane-${i}`).absolute().left(x).top(y).w(w).h(h).overflow_hidden().child(
+          div().absolute().left(-x).top(-y).size_full().child(
+            this.lamp(`light-${i}`, spot, this.glide ?? GLIDE).children(color ? [light(`flow-light-${i}`, color, spot)] : [])));
+      }) : []);
   }
 
   // Light those that need you for a moment.
@@ -212,13 +202,9 @@ export class Flow {
     cx.notify();
   }
 
-  // The light under a box, which follows it.
+  // Where a light is: under a box, which it follows.
   lamp(name, box, moves, pulse = el => el) {
-    return ["left", "top", "width", "height"].reduce((el, side) => el.transition(side, moves),
-      div().id(`flow-${name}`).absolute().left(box.x).top(box.y).w(box.w).h(box.h))
-      .child(pulse(div().id(`flow-${name}-pulse`).absolute().top(0).left(0).size_full())
-        .children(this.looks.map(look => div().id(`flow-${name}-${look.id}`).absolute().top(0).left(0).size_full()
-          .opacity(look.shown ? 1 : 0).transition("opacity", { duration: FADE, easing: "ease-in-out" })
-          .children(light(look.colors, box, Date.now() - look.since)))));
+    return pulse(["left", "top", "width", "height"].reduce((el, side) => el.transition(side, moves),
+      div().id(`flow-${name}`).absolute().left(box.x).top(box.y).w(box.w).h(box.h)));
   }
 }

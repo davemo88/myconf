@@ -13,6 +13,11 @@
       "words": "sidebar top bar agents"
     },
     {
+      "title": "Show or hide the tickets in the bar",
+      "command": "agent-board.tickets",
+      "words": "chuggy tickets top bar filter agents"
+    },
+    {
       "title": "Hide or show this space's agents",
       "command": "agent-board.fold",
       "words": "fold collapse space agents"

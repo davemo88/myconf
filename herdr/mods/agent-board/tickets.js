@@ -1,0 +1,76 @@
+// Chuggy's tickets as cards. The `chuggy-bar` mod shares the open ones, grouped by
+// epic; one window, the `chuggy-ticket` mod in a tab, shows whichever was clicked last,
+// or with 0 the list of them all.
+
+import { panes, run, setShared, shared, spaces } from "herdr";
+
+const MODELS = ["steam", "shinkansen", "freightDiesel", "cableCar"];
+const NONE = "epic:none"; // the group of those in no epic
+
+export const ticketsShown = () => shared("agent-bar.view") === "tickets" && Array.isArray(shared("chuggy.tickets"));
+export const tickets = () => shared("chuggy.tickets") ?? [];
+export const ticketWindow = () => panes().find(p => p.mod === "chuggy-ticket");
+export const windowTicket = () => tickets().find(x => x.ticket === shared("chuggy.ticket"));
+export const groupOf = x => x.epic ? `epic:${x.epic.number}` : NONE;
+
+// Chuggy's picture for an epic: a train going by, made from its number. The mod has all
+// of them drawn; which one is as in `sceneOf` in Chuggy's console (epics/Railway.tsx).
+export function epicScene(number) {
+  const n = (number - 1) % 320, time = n % 4, group = Math.floor(n / 4) % 4, region = Math.floor(n / 16) % 5;
+  const season = (group + time) % 4, model = (Math.floor(n / 80) + region + season) % 4;
+  return `mods/chuggy-bar/scenes/${[
+    ["sunset", "twilight", "day", "night"][time], ["autumn", "summer", "spring", "winter"][season],
+    ["alpine", "city", "valley", "coast", "forest"][(region + time + 5 - group) % 5], MODELS[model],
+  ].join("-")}.svg`;
+}
+
+export function openTicket(number) {
+  setShared("chuggy.ticket", number);
+  const open = ticketWindow();
+  if (open) return run("pane.focus", { pane: open.pane });
+  run("tab.new", { mod: "chuggy-ticket", name: "Ticket" });
+  run("tab.move", { index: (spaces().find(s => s.active)?.tabs.length ?? 0) + 1 }); // last, so no other card moves
+}
+
+export function openTickets() {
+  setShared("agent-bar.view", "tickets");
+  openTicket(0);
+}
+
+export const showAgents = () => setShared("agent-bar.view", "agents");
+
+// With the fields of an agent that the bar needs. The one in the window you are at is focused.
+export function ticketCards() {
+  const open = ticketWindow(), space = spaces().find(s => s.active);
+  const at = open && space?.tabs.some(tab => tab.active && tab.id === open.tab) ? shared("chuggy.ticket") : null;
+  return tickets().map(x => ({
+    ticket: x, plain: true, address: `ticket:${x.ticket}`, space: groupOf(x), space_name: x.epic?.title ?? "No epic",
+    focused: x.ticket === at, since: x.since,
+  }));
+}
+
+// Among the agents, a project's space has its tickets as small chips, in two rows as
+// wide as they need. Its space is the one with the project's name in its own, as in "ws-chuggy",
+// else the one with most panes in folders so named: a space nobody named is called after
+// wherever its first tab is, which changes as tabs move.
+export const CHIP_COLUMNS = 15; // at most, and fewer in a narrow window
+export const chipColumns = () => shared("agent-bar.chip-columns") ?? CHIP_COLUMNS;
+const RANK = { "Your review": 0, Escalated: 0, Work: 1, Evaluation: 1, Finalization: 1, Ready: 2, Blocked: 3 };
+
+export function projectSpace() {
+  const project = tickets()[0]?.project, has = text => (text ?? "").split(/[^\p{L}\p{N}]+/u).includes(project);
+  if (!project) return;
+  const all = spaces(), named = all.find(s => has(s.name));
+  if (named) return named.id;
+  const count = s => panes().filter(p => s.tabs.some(tab => tab.id === p.tab) && has(p.cwd)).length;
+  const [most] = all.map(s => ({ id: s.id, n: count(s) })).sort((a, b) => b.n - a.n);
+  return most?.n ? most.id : undefined;
+}
+
+// By number, so a chip stays where it is when its ticket's status changes. With more
+// than fit, those that matter least are left out, and the last chip says how many.
+export function chips() {
+  const all = tickets(), room = 2 * chipColumns(), some = all.length > room ? room - 1 : room;
+  const shown = [...all].sort((a, b) => (RANK[a.state] ?? 4) - (RANK[b.state] ?? 4) || a.ticket - b.ticket).slice(0, some);
+  return { shown: shown.sort((a, b) => a.ticket - b.ticket), more: all.length - shown.length };
+}
