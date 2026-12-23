@@ -7,8 +7,9 @@ import { checking, closeOverlay, exec, focused, notify, panes, props, run, setSh
 import { callsigns, initials } from "./callsign.js";
 import { clickables, forget, offer } from "./clickables.js";
 import { folded, toggleFold } from "./fold.js";
+import { MARGIN, PAD_X, PAD_Y, cell, roomHeight, stripHeight } from "./grid.js";
 import { sessions } from "./sessions.js";
-import { chips, openTicket, openTickets, projectSpace, showAgents, ticketCards, ticketsShown } from "./tickets.js";
+import { chips, openTicket, projectSpace, ticketCards, ticketsOpen, toggleTickets } from "./tickets.js";
 import { KEY_HEIGHT, keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
@@ -28,21 +29,8 @@ function labelsFor(count, used) {
   return [...free.slice(0, free.length - kept), ...pairs(free.slice(free.length - kept)), ...shared].slice(0, count);
 }
 
-// The terminal's place in the window, as in layouts/board.json: the margins around the
-// sheet, and its terminal_padding.
-const MARGIN = 8, PAD_X = 6, PAD_Y = 18;
-const strip = () => window()?.platform === "macos" && !window().fullscreen ? 34 : MARGIN; // as in agent-board
-// A cell of Meslo LG S, in widths and heights of its size; cells are whole pixels of a 2x screen.
-const CELL = { w: 0.60205, h: 1.26172 };
-
-function cell() {
-  const { font_size = 14, zoom = 1, terminal_line_height = 1, terminal_cell_width = 1 } = settings();
-  const px = 2 * font_size * zoom;
-  return {
-    w: Math.round(Math.round(px * CELL.w) * terminal_cell_width) / 2 / zoom,
-    h: Math.round(Math.round(px * CELL.h) * terminal_line_height) / 2 / zoom,
-  };
-}
+// Where the sheet with the terminals starts.
+const strip = () => stripHeight() + roomHeight();
 
 // Links on screen in the tab's only pane, newest first, with the cells they take.
 // Herdr doesn't tell where the panes of a split are.
@@ -88,24 +76,27 @@ function collect() {
   if (clicks.over) return clicks.targets;
   const bar = shared("agent-bar")?.open ?? true;
   // With one space there is nothing to fold, but an epic always has its block (as in agent-board).
-  const byTicket = ticketsShown();
-  const cards = byTicket ? ticketCards() : sessions(), inBar = [...new Set(cards.map(a => a.space))], many = byTicket || inBar.length > 1;
+  const project = projectSpace(), open = ticketsOpen(), found = sessions(), known = found.some(a => a.space === project);
+  const all = known ? found.filter(a => !a.mod) : found, inBar = [...new Set([...all.map(a => a.space), ...(known ? [project] : [])])], many = inBar.length > 1;
+  const away = space => many && folded(space), theirs = bar && inBar.includes(project) && !away(project);
+  const ticketed = theirs && open ? ticketCards() : [];
+  const cards = [...all.filter(a => !away(a.space)), ...ticketed.filter(a => !folded(a.space))];
+  const blocks = [...(many ? inBar : []), ...new Set(ticketed.map(a => a.space))];
   const active = spaces().find(s => s.active);
   const shown = panes().filter(p => p.tab === active?.tabs.find(tab => tab.active)?.id);
   const goTo = (key, command, args) => ({ key, act: () => run(command, args) });
   const signs = callsigns();
   const starts = initials([...signs.values()]);
   return [
-    ...(bar ? cards.filter(a => !(many && folded(a.space))).map(a => ({
+    ...(bar ? cards.map(a => ({
       label: a.plain ? undefined : starts.get(signs.get(a.address)),
       ...(a.ticket ? { key: a.address, act: () => openTicket(a.ticket.ticket) } : goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane })),
     })) : []),
-    ...(bar && !byTicket && inBar.includes(projectSpace()) && !(many && folded(projectSpace())) ? [
-      { key: "bar:tickets", act: openTickets },
-      ...chips().shown.map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
+    ...(theirs ? [
+      { key: "bar:tickets", act: toggleTickets },
+      ...(open ? [] : chips().shown).map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
     ] : []),
-    ...(bar && byTicket ? ["bar:space", "bar:tickets"].map(key => ({ key, act: showAgents })) : []),
-    ...(bar && many ? inBar.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
+    ...(bar ? blocks.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
     ...(shown.length > 1 ? shown.map(p => goTo(`pane:${p.pane}`, "pane.focus", { pane: p.pane })) : []),
     ...(shown.length === 1 ? links(shown[0], bar ? shared("agent-bar.bottom") ?? 0 : 0) : [])
       .map(link => ({ key: `link:${link.url}`, act: () => openLink(link.url), link })),

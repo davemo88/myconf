@@ -1,6 +1,7 @@
 // What the agent bar has a card for, and so what hints can go to there.
 
 import { agents, focused, panes, spaces } from "herdr";
+import { tickets } from "./tickets.js";
 
 // Agents and plain terminals, in tab order, so a card stays where it is when the
 // agent in it quits to the shell. Terminals have the fields of an agent that the bar
@@ -10,7 +11,8 @@ export function sessions() {
   const places = new Map(spaces().flatMap(s => s.tabs.map(tab => [tab.id, s])));
   for (const p of panes()) {
     const space = places.get(p.tab);
-    const id = p.mod === "chuggy-ticket" ? `window:${p.pane}` : p.terminal; // a ticket's window has a card too
+    // A ticket's window has a card too, while any are open.
+    const id = p.mod === "chuggy-ticket" ? tickets().length > 0 && `window:${p.pane}` : p.terminal;
     if (!id || !space || seen.has(id)) continue;
     seen.add(id);
     out.push(known.get(id) ?? {

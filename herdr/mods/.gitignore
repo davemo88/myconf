@@ -4,3 +4,4 @@ hints/hint.js
 hints/fold.js
 hints/sessions.js
 hints/tickets.js
+hints/grid.js

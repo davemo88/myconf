@@ -1,5 +1,5 @@
-// Chuggy's tickets as cards. The `chuggy-bar` mod shares the open ones, grouped by
-// epic; one window, the `chuggy-ticket` mod in a tab, shows whichever was clicked last,
+// Chuggy's tickets, as chips or as cards. The `chuggy-bar` mod shares the open ones, grouped
+// by epic; one window, the `chuggy-ticket` mod in a tab, shows whichever was clicked last,
 // or with 0 the list of them all.
 
 import { panes, run, setShared, shared, spaces } from "herdr";
@@ -7,10 +7,22 @@ import { panes, run, setShared, shared, spaces } from "herdr";
 const MODELS = ["steam", "shinkansen", "freightDiesel", "cableCar"];
 const NONE = "epic:none"; // the group of those in no epic
 
-export const ticketsShown = () => shared("agent-bar.view") === "tickets" && Array.isArray(shared("chuggy.tickets"));
 export const tickets = () => shared("chuggy.tickets") ?? [];
+// Whether they are cards, after the others of their project's space, and not chips.
+export const ticketsOpen = () => shared("agent-bar.tickets") === true && tickets().length > 0;
+export const showTickets = open => setShared("agent-bar.tickets", open);
 export const ticketWindow = () => panes().find(p => p.mod === "chuggy-ticket");
 export const windowTicket = () => tickets().find(x => x.ticket === shared("chuggy.ticket"));
+// That ticket, while its window is where you are.
+export function hereTicket() {
+  const open = ticketWindow(), tab = open && spaces().find(s => s.active)?.tabs.find(tab => tab.active);
+  return tab?.id === open?.tab && open ? shared("chuggy.ticket") : null;
+}
+// Whether it has a card or a chip of its own, which then stands for the window.
+export const ticketInBar = () => {
+  const x = windowTicket();
+  return Boolean(x && (ticketsOpen() || chips().shown.includes(x)));
+};
 export const groupOf = x => x.epic ? `epic:${x.epic.number}` : NONE;
 
 // Chuggy's picture for an epic: a train going by, made from its number. The mod has all
@@ -18,7 +30,7 @@ export const groupOf = x => x.epic ? `epic:${x.epic.number}` : NONE;
 export function epicScene(number) {
   const n = (number - 1) % 320, time = n % 4, group = Math.floor(n / 4) % 4, region = Math.floor(n / 16) % 5;
   const season = (group + time) % 4, model = (Math.floor(n / 80) + region + season) % 4;
-  return `mods/chuggy-bar/scenes/${[
+  return `mods/chuggy-bar/scenes/machine/${[
     ["sunset", "twilight", "day", "night"][time], ["autumn", "summer", "spring", "winter"][season],
     ["alpine", "city", "valley", "coast", "forest"][(region + time + 5 - group) % 5], MODELS[model],
   ].join("-")}.svg`;
@@ -32,17 +44,23 @@ export function openTicket(number) {
   run("tab.move", { index: (spaces().find(s => s.active)?.tabs.length ?? 0) + 1 }); // last, so no other card moves
 }
 
-export function openTickets() {
-  setShared("agent-bar.view", "tickets");
+// All of them: their cards, and the list in their window.
+export function listTickets() {
+  showTickets(true);
   openTicket(0);
 }
 
-export const showAgents = () => setShared("agent-bar.view", "agents");
+// What their block does; with none open it only shows the list.
+export function toggleTickets() {
+  if (ticketsOpen()) showTickets(false);
+  else listTickets();
+}
+
+export const isEpic = space => space.startsWith("epic:");
 
 // With the fields of an agent that the bar needs. The one in the window you are at is focused.
 export function ticketCards() {
-  const open = ticketWindow(), space = spaces().find(s => s.active);
-  const at = open && space?.tabs.some(tab => tab.active && tab.id === open.tab) ? shared("chuggy.ticket") : null;
+  const at = hereTicket();
   return tickets().map(x => ({
     ticket: x, plain: true, address: `ticket:${x.ticket}`, space: groupOf(x), space_name: x.epic?.title ?? "No epic",
     focused: x.ticket === at, since: x.since,
@@ -58,7 +76,7 @@ export const chipColumns = () => shared("agent-bar.chip-columns") ?? CHIP_COLUMN
 const RANK = { "Your review": 0, Escalated: 0, Work: 1, Evaluation: 1, Finalization: 1, Ready: 2, Blocked: 3 };
 
 export function projectSpace() {
-  const project = tickets()[0]?.project, has = text => (text ?? "").split(/[^\p{L}\p{N}]+/u).includes(project);
+  const project = shared("chuggy.project") ?? tickets()[0]?.project, has = text => (text ?? "").split(/[^\p{L}\p{N}]+/u).includes(project);
   if (!project) return;
   const all = spaces(), named = all.find(s => has(s.name));
   if (named) return named.id;

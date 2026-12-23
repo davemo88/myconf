@@ -1,19 +1,21 @@
 // A bar along the top of the window with every open agent, its callsign and its
 // status, in space/tab order. Agents never move or hide when a status changes.
-// It is an overlay that slides over the terminal, which therefore never resizes;
-// the copy in the layout is only the strip above, and opens and closes it.
+// It is an overlay that slides over the terminals, which make room for it once it is
+// down; the copy in the layout is only the strip above, and opens and closes it.
 // Rows hold up to four, every other one nudged right; a block with
 // its logo or color comes before each space's first agent, and at the front of its cards.
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { ScrollHandle } from "gpui-base";
-import { agents, checking, closeOverlay, hc, home, layout, nextCommand, openOverlay, pickFolder, props, run, setAgentOrder, setShared, settings, shared, spaces, terminals, theme, window } from "herdr";
+import { agents, checking, closeOverlay, hc, home, layout, nextCommand, openOverlay, pickFolder, props, panes as openPanes, run, setAgentOrder, setShared, settings, shared, spaces, terminalRows, terminals, theme, window } from "herdr";
 import { callsigns, hash, pick, pretty } from "./callsign.js";
 import { findLogos, logoHues, logoOf } from "./logos.js";
 import { ninePatch } from "./nine.js";
 import { folded, toggleFold } from "./fold.js";
 import { sessions } from "./sessions.js";
-import { CHIP_COLUMNS, chipColumns, chips, epicScene, openTicket, openTickets, projectSpace, showAgents, ticketCards, ticketWindow, tickets, ticketsShown, windowTicket } from "./tickets.js";
+import { CHIP_COLUMNS, chipColumns, chips, epicScene, hereTicket, isEpic, listTickets, openTicket, projectSpace, showTickets, ticketCards, ticketInBar, tickets, ticketsOpen, toggleTickets, windowTicket } from "./tickets.js";
+import { cell, findNode, roomHeight, stripHeight, terminalShown } from "./grid.js";
+import { Flaps } from "./flaps.js";
 import { Flow, PRESS, SCAN_MS } from "./flow.js";
 import { AROUND, Wraps, panes } from "./wrap.js";
 import { hueOf, palette } from "./palette.js";
@@ -28,7 +30,10 @@ const EDGE = 8;
 const SHIFT = 28;
 const shift = row => row % 2 ? SHIFT : 0;
 const SLIDE_MS = 200;
+const REST_MS = 50; // until the layout reads as it was just set
+const GROW = { check: 1, start: 150, most: 400 }; // ms: how often to look whether the terminals have grown, and how long to wait
 const BLOCK = 48, EPIC = 148; // the widths of a space's block and of an epic's, with its picture
+const NEAR = 1; // the room before the first epic, after the tickets' block
 const FOLD = { duration: 260, easing: "ease-in-out" };
 const SINK = 3, DOWN = 140; // how far what you press goes down, in px, and the least time it stays there
 // Who needs you lights up every so often, and every third time shakes too: a nudge
@@ -43,12 +48,9 @@ const SWIPE = { far: 40, fast: 8 };
 const PLATE = 34; // the height of the blocks with the name and the status
 const CAST = 54; // the height of the picture both are cut from
 const LOGO = 20, LOGOS_MS = 5000; // its size, as the status icon's, and how often to look for new ones
-// The strip above the terminal: a margin, or room for the window buttons.
-const stripHeight = () => window()?.platform === "macos" && !window().fullscreen ? 34 : 8;
 // Waiting, and not the one you are at.
 const needsYou = e => e.state.waiting && !e.agent.focused && !e.gone;
-// An agent that directs others: its card has its program's color (programs.json),
-// unless it needs you.
+// An agent that directs others: its card is made like their hat.
 const conductor = a => /-conductor$/.test(a.app ?? "");
 // A card's name among the hints.
 const keyOf = a => a.ticket ? a.address : `agent:${a.address}`;
@@ -72,20 +74,51 @@ const spaceColor = (t, space) => {
 // The raised concrete behind a card's name, logo and status, filling its parent.
 const plate = () => ninePatch("mods/agent-board/concrete/raised", { inset: 10, width: 900, height: CAST });
 
-// A photo of cast concrete, filling a card. Images clip to
+// A photo of cast concrete, or another material, filling a card. Images clip to
 // square corners, so the rounded ends are in the pictures: a long left piece,
 // cut to fit, and a right end.
-const SLABS = 4, SLAB = 900, SLAB_END = 60;
+const SLAB = 900;
+const CONCRETE = { path: "concrete/photo", count: 4, end: 60 };
+const FELT = { path: "materials/felt", count: 1, end: 54 }; // their hat, for conductors: its cloth, cord, visor and badge
+const PLATED = { path: "materials/plate", count: 4, end: 54 }; // painted steel, for tickets and their window, as in Chuggy's own list
 
-function concrete(address) {
-  const piece = side => image(`mods/agent-board/concrete/photo-${Math.abs(hash(address) >> 3) % SLABS}-${side}.png`);
+function slab({ path, count, end }, address) {
+  const piece = side => image(`mods/agent-board/${path}-${Math.abs(hash(address) >> 3) % count}-${side}.png`);
   const height = CARD_HEIGHT - 2;
   return [
-    div().absolute().top(0).left(0).right(SLAB_END).h(height).overflow_hidden()
+    div().absolute().top(0).left(0).right(end).h(height).overflow_hidden()
       .child(piece("l").absolute().top(0).left(0).w(SLAB).h(height)),
-    piece("r").absolute().top(0).right(0).w(SLAB_END).h(height),
+    piece("r").absolute().top(0).right(0).w(end).h(height),
   ];
 }
+
+// Chuggy's enamel chips, from the pictures and by the colors of its machine theme
+// (kit/finish.ts there): a card's with the ticket's state, and a small ticket.
+const CHIP_HEIGHT = 23, CHIP_CAP = 12, SMALL = (CARD_HEIGHT - 4) / 2;
+const GREY = "#5c6466"; // of the chip that says how many more there are
+const channels = color => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+const pale = ([r, g, b]) => (r * 0.299 + g * 0.587 + b * 0.114) / 255 > 0.68;
+function enamel(color) {
+  const parts = channels(color), mean = parts.reduce((sum, x) => sum + x, 0) / 3, deep = pale(parts) ? 0.86 : 0.6;
+  return "#" + parts.map(x => Math.round(Math.min(255, Math.max(0, (mean + (x - mean) * 1.3) * deep))).toString(16).padStart(2, "0")).join("");
+}
+
+const inkOn = color => pale(channels(color)) ? "#12100a" : "#f6f3e8";
+
+// There are pictures 17, 23, 28 and 30 high.
+function enamelled(el, color, height) {
+  const piece = (side, w) => image(`mods/chuggy-bar/materials/enamel-${height}-${side}.png`).w(w).h(height);
+  const cut = () => div().absolute().top(0).h(height).overflow_hidden();
+  return el.relative().flex_none().h(height).items_center().justify_center().rounded(5.6).bg(enamel(color))
+    .child(cut().left(0).w(CHIP_CAP).child(piece("l", CHIP_CAP)))
+    .child(cut().left(CHIP_CAP).right(CHIP_CAP).child(piece("c", 1000)))
+    .child(cut().right(0).w(CHIP_CAP).child(piece("r", CHIP_CAP)));
+}
+
+// As BADGES.snug in kit/parts.ts there.
+const stateChip = ({ label, icon, color }) => enamelled(h_flex().w(126).gap(4), color, CHIP_HEIGHT)
+  .child(svg(icon).size(14).text_color(inkOn(color)))
+  .child(div().text_size(12).font_semibold().text_color(inkOn(color)).child(label));
 
 const BLOCKED = { permission: "Needs permission", question: "Has a question", auth: "Needs sign-in" };
 
@@ -114,15 +147,6 @@ function age(since) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-function findNode(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
 // Titles can start with the program's own status glyph ("✳ Fix login").
 const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}~/([]+/u, "").trim();
 const oneLine = s => (s ?? "").replace(/\s+/g, " ").trim();
@@ -136,6 +160,7 @@ export default class AgentBoard extends View {
       // Drawn once above the edge first, so there is something to slide from.
       this.ready = false;
       this.flow = new Flow();
+      this.flaps = new Flaps();
       this.wraps = new Wraps();
       cx.timer.every(SCAN_MS, cx => { if (window()?.visible && isOpen()) this.flow.scan(cx); });
       this.scroll = ScrollHandle.new();
@@ -143,7 +168,7 @@ export default class AgentBoard extends View {
       cx.timer.after(30, cx => { this.ready = true; cx.notify(); });
       let calls = 0;
       cx.timer.every(CALL_MS, cx => {
-        if (!window()?.visible || !isOpen() || !this.shown(theme()).some(needsYou)) return;
+        if (!window()?.visible || !isOpen() || !this.entries(theme()).some(needsYou)) return;
         this.flow.call(cx);
         cx.notify();
         if (++calls % WIGGLE.each) return;
@@ -157,6 +182,7 @@ export default class AgentBoard extends View {
     if (checking()) return;
     if (shared("agent-bar.overlay")) closeOverlay(shared("agent-bar.overlay")); // from before a reload
     setShared("agent-bar.overlay", null);
+    setShared("agent-bar.lifted", null);
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
@@ -174,25 +200,95 @@ export default class AgentBoard extends View {
     if (folder) run("space.new", { folder });
   }
 
-  toggle(cx) {
-    const open = !isOpen();
-    setShared("agent-bar", { open });
-    if (open) this.show();
-    else cx.timer.after(SLIDE_MS + 50, () => { if (!isOpen()) this.hide(); });
+  toggle(cx, closed) {
+    if (this.closing) return;
+    if (!isOpen()) {
+      setShared("agent-bar", { open: true });
+      return this.show();
+    }
+    this.closing = true;
+    setShared("agent-bar.lifted", true);
+    this.makeRoom(cx, cx => {
+      this.closing = false;
+      setShared("agent-bar", { open: false });
+      setShared("agent-bar.lifted", null);
+      cx.timer.after(SLIDE_MS + 50, () => { if (!isOpen()) { this.hide(); closed?.(); } });
+    });
     // Any hints go with it: the command closes them when they are up.
-    if (!open && shared("hints")) run("mod.open", { name: "hints" });
+    if (shared("hints")) run("mod.open", { name: "hints" });
   }
 
-  // Its key brings the tickets, opening the bar if need be, and puts back what was there.
+  // How far down the terminals start for the bar: whole rows, so that what is on them
+  // stays where it is and only the top moves.
+  room() {
+    if (!isOpen() || shared("agent-bar.lifted") || !terminalShown()) return 0;
+    const { h } = cell();
+    return Math.ceil(((shared("agent-bar.bottom") ?? 0) - stripHeight()) / h) * h;
+  }
+
+  // The terminals change size once, while the bar is over what changes: after it has
+  // come down, and before it goes up.
+  makeRoom(cx, then) {
+    if (this.growing) return void (this.grown = then ?? this.grown);
+    if (then) this.grown = then;
+    const room = this.room(), now = roomHeight(), tab = spaces().find(s => s.active)?.tabs.find(tab => tab.active)?.id;
+    const still = this.tab !== undefined && this.tab !== tab; // another tab, with the bar where it was
+    this.tab = tab;
+    const set = px => run("layout.resize", { id: "agent-room", px });
+    if (room <= now) this.making = null;
+    if (room < now) return this.grow(cx, room);
+    this.grown?.(cx);
+    this.grown = null;
+    if (room > now && still) return set(room);
+    if (room === now || this.making === room) return;
+    this.making = room;
+    cx.timer.after(Math.max(SLIDE_MS, FOLD.duration) + 40, () => {
+      if (this.making !== room) return;
+      this.making = null;
+      if (this.room() === room) set(room);
+    });
+  }
+
+  // A terminal that gets taller keeps its text at the top until its program has drawn
+  // again. So it first grows past the bottom of the window, where nothing on it moves,
+  // and goes up when the text is at its new bottom: that is where it was on the screen.
+  // Herdr keeps the text of a plain shell at the bottom by itself, so that just grows.
+  grow(cx, room) {
+    this.growing = true;
+    const look = () => {
+      const tab = spaces().find(s => s.active)?.tabs.find(tab => tab.active)?.id;
+      return new Map(openPanes().filter(p => p.tab === tab && p.terminal).map(p => {
+        if (p.scroll) return [p.terminal, { rows: p.scroll.len, foot: true }]; // Herdr moves its text itself
+        const all = terminalRows(p.terminal, 0, 128);
+        return [p.terminal, { rows: all?.total, foot: Boolean(all?.rows.at(-1)?.cells.some(c => c.text.trim())) }];
+      }));
+    };
+    const before = look(), began = Date.now();
+    const rise = () => run("layout.resize", { id: "agent-room", px: room });
+    const past = openPanes().some(p => before.has(p.terminal) && !p.scroll);
+    if (!past) rise();
+    else run("layout.resize", { id: "work", px: globalThis.window.viewport_size().height - stripHeight() - room });
+    const check = cx => {
+      const now = [...look()], taken = Date.now() - began;
+      const taller = now.every(([id, { rows }]) => rows !== before.get(id)?.rows);
+      const drawn = taller && now.every(([id, { foot }]) => foot || !before.get(id)?.foot);
+      if (!drawn && taken < (taller ? GROW.most : GROW.start)) return void cx.timer.after(GROW.check, check);
+      if (past) { rise(); run("layout.resize", { id: "work", weight: 1 }); }
+      this.grown?.(cx);
+      this.grown = null;
+      cx.timer.after(REST_MS, cx => { this.growing = false; this.settle(cx); });
+    };
+    cx.timer.after(GROW.check, check);
+  }
+
+  // Its key opens the tickets, and the bar if need be, and puts back what was there.
   toggleTickets(cx) {
-    const showing = isOpen() && ticketsShown();
+    const showing = isOpen() && ticketsOpen();
     if (showing && this.opened) {
-      this.toggle(cx);
-      cx.timer.after(SLIDE_MS + 60, () => { if (!isOpen()) setShared("agent-bar.view", "agents"); });
-      return;
+      return this.toggle(cx, () => showTickets(false));
     }
     if (!showing) { this.opened = !isOpen(); if (this.opened) this.toggle(cx); }
-    setShared("agent-bar.view", showing ? "agents" : "tickets");
+    if (showing) showTickets(false); else listTickets();
   }
 
   show() {
@@ -218,6 +314,7 @@ export default class AgentBoard extends View {
     this.drag ??= { by: 0, last: 0, free: this.scroll.offset().y <= this.height - this.content + 1 };
     if (!this.drag.free) return;
     this.drag.last = e.delta.y;
+    if (e.delta.y < 0) setShared("agent-bar.lifted", true); // the terminals go back up behind it
     this.drag.by = Math.min(0, Math.max(-this.height, this.drag.by + e.delta.y));
     cx.timer.after(1000, cx => { if (this.swipedAt === now) this.letGo(cx, true); }); // no word of them lifting
     cx.notify();
@@ -225,8 +322,9 @@ export default class AgentBoard extends View {
 
   letGo(cx, meant) {
     const { by = 0, last = 0 } = this.drag ?? {};
+    if (meant && by < 0 && (by <= -SWIPE.far || last <= -SWIPE.fast)) return run("agent-board.toggle"); // from where it is
     this.drag = null;
-    if (meant && by < 0 && (by <= -SWIPE.far || last <= -SWIPE.fast)) run("agent-board.toggle");
+    if (shared("agent-bar.lifted")) setShared("agent-bar.lifted", null);
     cx.notify();
   }
 
@@ -238,19 +336,19 @@ export default class AgentBoard extends View {
   }
 
   // Keep the strip and the bar's place right as the window enters or leaves full screen.
-  settle() {
+  settle(cx) {
     if (checking() || !window()) return;
+    if (!this.growing && findNode(layout(), "work")?.size?.px) run("layout.resize", { id: "work", weight: 1 }); // a reload came between
+    this.makeRoom(cx);
     const strip = findNode(layout(), "agent-bar");
     if (strip && strip.size?.px !== stripHeight()) run("layout.resize", { id: "agent-bar", px: stripHeight() });
     if (this.overlay && this.top !== (window().fullscreen ? 0 : stripHeight())) this.hide();
     if (isOpen()) this.show();
   }
 
-  // Tickets, or agents and terminals.
-  shown(t) {
-    const logo = projectSpace();
-    return ticketsShown() ? ticketCards().map(a => ({ agent: a, title: a.ticket.title, helpers: [], logo, folder: `#${a.ticket.ticket}`, msg: a.ticket.state,
-      state: { label: a.ticket.state, color: a.ticket.color, emoji: "", icon: a.ticket.icon, loud: a.ticket.waiting, waiting: a.ticket.waiting } })) : this.entries(t);
+  ticketEntries() {
+    return ticketCards().map(a => ({ agent: a, title: a.ticket.title, helpers: [], folder: `#${a.ticket.ticket}`, msg: a.ticket.state,
+      state: { label: a.ticket.state, color: a.ticket.color, emoji: "", icon: a.ticket.icon, loud: a.ticket.waiting, waiting: a.ticket.waiting } }));
   }
 
   entries(t) {
@@ -264,7 +362,7 @@ export default class AgentBoard extends View {
       .filter(x => x.parent === address && x.state === "live" && !shown.has(x.address))
       .flatMap(x => [x, ...helpersOf(x.address)]);
     const ticket = windowTicket();
-    return this.withChips(list.map(a => a.mod ? {
+    return this.withTickets(list.map(a => a.mod ? {
       agent: a,
       callsign: "",
       title: ticket?.title ?? (shared("chuggy.ticket") ? "Ticket" : "Tickets"),
@@ -291,30 +389,24 @@ export default class AgentBoard extends View {
     }));
   }
 
-  // The project's tickets come after its last card.
-  withChips(entries) {
-    const space = projectSpace(), at = space ? entries.findLastIndex(e => e.agent.space === space) : -1;
-    if (at < 0) return entries;
-    const { space_name } = entries[at].agent;
-    return entries.toSpliced(at + 1, 0, { chips: Math.min(tickets().length, 2 * chipColumns()), title: "Tickets", state: {}, helpers: [],
-      agent: { plain: true, address: `chips:${space}`, space, space_name, focused: false } });
+  // The project's tickets come after its last card: their block, then a chip each or,
+  // when open, an epic's block and a card each. Their window has no card of its own: the
+  // ticket in it is lit, or their block when it shows the list.
+  withTickets(all) {
+    const space = projectSpace(), there = all.filter(e => e.agent.space === space);
+    if (!space || !there.length) return all;
+    const entries = all.filter(e => !e.agent.mod), mine = entries.filter(e => e.agent.space === space);
+    const open = ticketsOpen(), from = mine.length ? entries.indexOf(mine[0]) : entries.length;
+    return entries.toSpliced(from, mine.length, ...mine,
+      { grid: true, chips: open ? 0 : Math.min(tickets().length, 2 * chipColumns()), title: "Tickets", state: {}, helpers: [],
+        agent: { plain: true, address: `chips:${space}`, space, space_name: there[0].agent.space_name, focused: false } },
+      ...(open && !folded(space) ? this.ticketEntries() : []));
   }
 
   // The block before the chips.
   ticketsBlock(t, id, tip, act) {
     return this.keyBlock(t, id, "bar:tickets", tip, act,
       svg("mods/chuggy-bar/icons/tickets.svg").absolute().top(9).left(11).size(22).text_color(t.foreground));
-  }
-
-  // Before the tickets, first in their rows: the block of their space and the one of the
-  // chips, as among the agents. Either goes back there.
-  backBlocks(t, space) {
-    const back = block => h_flex().w(BLOCK).h(CARD_HEIGHT).flex_none().items_center().justify_center().child(block.relative());
-    return [
-      ...(space ? [back(this.keyBlock(t, "board-back-space", "bar:space", "Show the agents", showAgents,
-        div().absolute().top(6).left(8).child(this.mark(t, space, 28))))] : []),
-      back(this.ticketsBlock(t, "board-back-tickets", "Show the agents", showAgents)),
-    ];
   }
 
   keyBlock(t, id, key, tip, act, face) {
@@ -326,25 +418,20 @@ export default class AgentBoard extends View {
   }
 
   chipGrid(t, entry, hidden, row, width) {
-    const { shown, more } = chips(), { agent: a, gone } = entry, here = ticketWindow()?.focused ? shared("chuggy.ticket") : null;
-    const all = () => setShared("agent-bar.view", "tickets");
-    const chip = (id, color, lit) => h_flex().id(`board-${id}-in-${row}`).relative().flex_none().w(CHIP - 4).h((CARD_HEIGHT - 4) / 2)
-      .items_center().justify_center().rounded(7).text_size(12.5).font_bold()
-      .child(plate())
-      .child(div().absolute().top(0).left(0).size_full().rounded(7).bg(color + "30").border_1().border_color(lit ? t.foreground : color + "70"));
+    const { shown, more } = entry.chips ? chips() : { shown: [], more: 0 }, { agent: a, gone } = entry;
+    const chip = (id, color, text) => enamelled(h_flex().id(`board-${id}-in-${row}`).w(CHIP - 4), color, SMALL)
+      .child(div().relative().text_size(13).font_bold().text_color(inkOn(color)).child(text));
     const button = (id, key, el, tip, act) => hidden ? el : this.button(`${id}-in-${row}`, key, el, tip, act);
     const drawn = [
-      ...shown.map(x => button(`chip-${x.ticket}`, `ticket:${x.ticket}`, chip(`chip-${x.ticket}`, x.color, x.ticket === here)
-        .child(div().relative().text_color(x.color).child(String(x.ticket)))
+      ...shown.map(x => button(`chip-${x.ticket}`, `ticket:${x.ticket}`, chip(`chip-${x.ticket}`, x.color, String(x.ticket))
         .children(hidden || gone ? [] : hint(t, `ticket:${x.ticket}`)), [`#${x.ticket}`, x.title, x.state].join(" · "), () => openTicket(x.ticket))),
-      ...(more > 0 ? [button("chip-more", "chip-more", chip("chip-more", t.dim, false)
-        .child(div().relative().text_color(t.muted).child(`+${more}`)), "Show all the tickets", all)] : []),
+      ...(more > 0 ? [button("chip-more", "chip-more", chip("chip-more", GREY, `+${more}`), "Show all the tickets", listTickets)] : []),
     ];
     // Down, then to the right.
     const line = from => h_flex().gap(4).children(drawn.filter((_, i) => i % 2 === from));
-    // The block before them opens the bar's view of all the tickets, and their list.
+    // The block before them makes them cards, and those chips again.
     return h_flex().id(`board-${a.address}-in-${row}`).flex_none().w(gone ? 0 : width).h(CARD_HEIGHT).items_center().when(Boolean(gone), el => el.overflow_hidden())
-      .child(this.ticketsBlock(t, `board-chips-in-${row}`, "Show all the tickets", hidden || gone ? null : openTickets).relative().mr(4))
+      .child(this.ticketsBlock(t, `board-chips-in-${row}`, !tickets().length ? "Show the ticket list" : ticketsOpen() ? "Hide the tickets" : "Show the tickets", hidden || gone ? null : toggleTickets).relative().mr(4))
       .child(v_flex().flex_1().min_w(0).h(CARD_HEIGHT).gap(4).child(line(0)).child(line(1)));
   }
 
@@ -352,7 +439,7 @@ export default class AgentBoard extends View {
   next() {
     const list = this.entries(theme());
     const at = list.findIndex(e => e.agent.focused);
-    const target = [...list.slice(at + 1), ...list.slice(0, at + 1)].find(e => e.state.waiting);
+    const target = [...list.slice(at + 1), ...list.slice(0, at + 1)].find(e => e.state.waiting && !e.agent.ticket);
     if (target) run("pane.focus", { pane: target.agent.pane });
   }
 
@@ -406,13 +493,14 @@ export default class AgentBoard extends View {
     return el.left(wanted && this.nudged ? WIGGLE.by : 0).spring("left", WIGGLE.spring);
   }
 
-  // A slab with the epic's train, then its number on a plate.
+  // As a row of Chuggy's epic list: the epic's train, then its number.
   epicFace(t, epic, space) {
-    return [h_flex().absolute().top(0).left(0).size_full().rounded(11).border_1().border_color(t.border).bg(t.raised + "80").pl(6).pr(6).gap(6).items_center()
-      .children(concrete(space))
+    return [h_flex().absolute().top(0).left(0).size_full().rounded(11).border_1().border_color(t.border).bg(t.raised + "80").pl(6).pr(6).gap(4).items_center()
+      .children(slab(PLATED, space))
       .child(image(epicScene(epic.number)).flex_none().w(74).h(46).rounded(7))
-      .child(h_flex().relative().flex_1().min_w(0).h(PLATE).items_center().justify_center().child(plate())
-        .child(div().text_size(15).font_bold().text_color(t.foreground).child(`E${epic.number}`)))];
+      .child(h_flex().relative().flex_1().min_w(0).gap(4).items_center().justify_center().text_color(t.muted)
+        .child(svg("mods/chuggy-bar/icons/epics.svg").size(16).text_color(t.muted))
+        .child(div().text_size(16).font_semibold().child(String(epic.number))))];
   }
 
   separator(t, group, row) {
@@ -427,52 +515,71 @@ export default class AgentBoard extends View {
         .when(hidden, el => el.child(h_flex().absolute().right(-1).bottom(-1).h(17).min_w(17).px(4).gap(2).items_center().justify_center()
           .rounded(9).bg(t.background).border_1().border_color(waiting ? waiting.color : t.border)
           .text_size(10.5).font_bold().text_color(t.foreground)
-          .children(waiting ? [waiting.emoji] : []).child(String(group.filter(e => !e.gone && !e.chips).length))))
+          .children(waiting ? [waiting.emoji] : []).child(String(group.filter(e => !e.gone && !e.grid).length))))
         .children(hint(t, `space:${space}`));
     return h_flex().w(blockOf(group)).h(CARD_HEIGHT).flex_none().items_center().justify_center().child(
-      this.button(`space-${space}-in-${row}`, `space:${space}`, block, `${hidden ? "Show" : "Hide"} ${space_name} (${group.filter(e => !e.chips).length})`, () => toggleFold(space)));
+      this.button(`space-${space}-in-${row}`, `space:${space}`, block, `${hidden ? "Show" : "Hide"} ${space_name} (${group.filter(e => !e.grid).length})`, () => toggleFold(space)));
   }
 
   // The title has the first line to itself; everything that changes is below it.
   // A ticket's card is the same, with its number for the callsign.
   card(t, entry, hidden, row, width) {
-    if (entry.chips) return this.chipGrid(t, entry, hidden, row, width);
+    if (entry.grid) return this.chipGrid(t, entry, hidden, row, width);
     const { agent: a, title, callsign, state, msg, helpers, gone } = entry;
     // Someone waiting shows how their last message ended: that is where the question is.
     const ending = state.waiting && entry.said;
+    const tint = state.loud && !a.ticket ? state.color : null;
+    const ticket = Boolean(a.ticket || a.mod), escalated = a.ticket && state.loud;
+    const raised = () => conductor(a) ? [] : [plate()];
     const sign = () => div().flex_none().font_bold().text_color(mix(t.muted, t.foreground, 0.5)).child(entry.folder ?? pretty(callsign));
-    const tint = state.loud ? state.color : conductor(a) ? a.program.tile : null;
     const card =
       this.wiggle(h_flex().id(`board-${a.address}-in-${row}`).relative(), needsYou(entry))
         .w(gone ? 0 : width).opacity(gone ? 0 : 1).transition("width", gone ? LEAVE : 1).transition("opacity", gone ? LEAVE : 1)
         .when(Boolean(gone), el => el.overflow_hidden()).flex_none().h(CARD_HEIGHT).pl(8).pr(8).gap(7).rounded(11).items_center()
-        .bg(state.loud ? state.color + "2b" : a.focused ? t.selected : t.raised + "80")
+        .bg(tint ? tint + "2b" : a.focused ? t.selected : t.raised + "80")
         .border_1().border_color(tint ? tint + "80" : t.border)
         .when(!hidden, el => el.hover(s => s.border_color(t.muted)))
-        .children(concrete(a.address))
+        .children(slab(ticket ? PLATED : conductor(a) ? FELT : CONCRETE, a.address))
         .when(Boolean(tint), el => el.child(div().absolute().top(0).left(0).size_full().rounded(10).bg(tint + "38")))
-        .child(v_flex().flex_1().min_w(0).gap(2)
+        .when(Boolean(escalated), el => el.child(div().absolute().top(9).bottom(9).left(1).w(3).rounded(2).bg(state.color)))
+        .child(ticket ? this.ticketFace(t, entry, hidden) : v_flex().flex_1().min_w(0).gap(2)
           // The logo and the name, on a raised plate that fits them, and the status on its own.
           .child(h_flex().w_full().min_w(0).gap(6).items_center().justify_between().child(
             h_flex().relative().flex_initial().min_w(0).h(PLATE).pl(7).pr(11).gap(7).items_center()
-              .child(plate())
+              .children(raised())
               .child(conductor(a) ? image("my-icons/conductor.svg").size(LOGO).flex_none() : this.mark(t, entry.logo ?? a.space, LOGO))
-              .child(div().flex_initial().min_w(0).truncate().text_size(14).line_height(1.4).font_semibold().text_color(t.foreground).child(title))).child(
+              .child(div().flex_initial().min_w(0).truncate().text_size(14).line_height(1.4).font_semibold().text_color(t.foreground).child(title)))
+            .children(this.flaps && conductor(a) && title === shared("chuggy.project") ? [div().flex_1(), this.flaps.draw()] : []).child(
             h_flex().relative().size(PLATE).flex_none().items_center().justify_center().text_size(LOGO - 1)
-              .child(plate())
+              .children(raised())
               .child(state.icon ? svg(state.icon).size(LOGO - 2).text_color(state.color) : state.emoji || div().text_size(state.small ? 13 : 17).text_color(t.muted).opacity(state.small ? 0.8 : 0.5).child(state.glyph ?? "☾"))))
           .child(h_flex().relative().gap(7).items_center().min_w(0).pl(1).text_size(11.5).text_color(t.muted)
             .child(sign())
             .child(ending
               ? div().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_ellipsis_start().child(ending)
-              : div().flex_1().min_w(0).truncate().when(Boolean(a.ticket), el => el.text_color(state.color)).child(msg))
+              : div().flex_1().min_w(0).truncate().child(msg))
             .when(helpers.length > 0, el => el.child(this.helperBadge(t, helpers)))
             .child(h_flex().w(PLATE).flex_none().justify_center().child(a.since ? age(a.since) : "")) // under the status
             .children(hidden || gone ? [] : hint(t, keyOf(a), sign()))));
     return hidden ? card : this.button(`${a.address}-in-${row}`, keyOf(a), card,
-      [callsign ? pretty(callsign) : entry.folder, title, a.cwd, a.space_name, state.label, ending || msg].filter(Boolean).join(" · "),
+      [callsign ? pretty(callsign) : entry.folder, title, a.cwd, a.space_name, state.label, ending || msg, conductor(a) && title === shared("chuggy.project") && this.running().map(x => `#${x.ticket}`).join(" ")].filter(Boolean).join(" · "),
       () => { if (a.ticket) openTicket(a.ticket.ticket); else if (!this.floating()) run("pane.focus", { pane: a.pane }); },
       a.ticket ? stop : (e, cx) => this.take(e, a, cx));
+  }
+
+  // What a conductor has started and is not done, by epic.
+  running() { return tickets().filter(x => x.conducted); }
+
+  // As a row of Chuggy's ticket list: the title, then the number, the age and the state.
+  ticketFace(t, { agent: a, title, state, msg, folder, gone }, hidden) {
+    const number = () => div().flex_none().text_size(14).font_semibold().text_color(t.muted).child(folder.slice(1));
+    return v_flex().relative().flex_1().min_w(0).pl(5).gap(3)
+      .child(div().w_full().min_w(0).truncate().text_size(14).line_height(1.4).font_medium().text_color(t.foreground).child(title))
+      .child(h_flex().relative().w_full().h(CHIP_HEIGHT).gap(8).items_center().text_size(11.5).text_color(t.muted)
+        .child(folder ? number() : svg(state.icon).size(16).text_color(t.muted))
+        .child(div().flex_1().min_w(0).text_right().child(a.since ? age(a.since) : ""))
+        .children(msg ? [stateChip(state)] : [])
+        .children(hidden || gone ? [] : hint(t, keyOf(a), folder ? number() : undefined)));
   }
 
   // Give each new space the least used color. (Herdr's sidebar does this when shown.)
@@ -528,7 +635,7 @@ export default class AgentBoard extends View {
 
   // Put its tab where the card is nearest to a place it can have.
   arrange(g) {
-    const cards = this.last.filter(e => !e.gone && !e.chips && e.agent.space === g.space).map(e => e.agent);
+    const cards = this.last.filter(e => !e.gone && !e.grid && e.agent.space === g.space).map(e => e.agent);
     const places = cards.map(a => this.boxes.get(a.address));
     const rest = cards.filter(a => a.tab !== g.tab), mine = cards.filter(a => a.tab === g.tab);
     const at = mine.findIndex(a => a.address === g.address);
@@ -598,34 +705,37 @@ export default class AgentBoard extends View {
   // last row with room for all of it, so hiding cards lets later drawers move up whole.
   // Places depend only on what comes before and on a drawer's size when open, so a
   // clicked block stays.
-  // The first row begins with `lead` for the blocks before the tickets.
-  place(entries, many, lead) {
+  place(entries, many) {
     this.width = this.scroll.viewport_size().width;
     const width = this.width || 1600, end = width - 2 * SHIFT; // so a full row, centered, can still be staggered
-    const w = Math.max(160, Math.floor((end - 2 * (APART + (entries.some(e => e.agent.ticket) ? EPIC : BLOCK))) / PER_ROW)); // room for two blocks a row
+    const w = Math.max(160, Math.floor((end - 2 * (APART + BLOCK)) / PER_ROW)); // room for two blocks a row
     // The tickets are as wide as their chips need, up to a row.
     const most = Math.max(1, Math.min(CHIP_COLUMNS, Math.floor((end - APART - BLOCK - 6) / CHIP)));
-    const size = e => e.chips ? BLOCK + Math.min(most, Math.ceil(e.chips / 2)) * CHIP + 2 : w;
-    const sum = list => list.reduce((sum, e) => sum + size(e), 0), counted = list => list.filter(e => !e.chips).length;
+    // What the block of open tickets takes along: the first epic, as near as a card is to
+    // the block before it, with its first card.
+    const first = ticketsOpen() ? entries.find(e => e.agent.ticket && e.gone !== 2) : null;
+    const along = first ? NEAR + blockOf([first]) + w : 0;
+    const size = e => e.grid ? BLOCK + (along ? 0 : Math.min(most, Math.ceil(e.chips / 2)) * CHIP + 2) : w;
+    const sum = list => list.reduce((sum, e) => sum + size(e), 0), counted = list => list.filter(e => !e.grid).length;
     const drawers = [];
     // Down to one space, as soon as the last card of the other is gone: no blocks. An epic always has one.
-    const lone = !entries.some(e => e.agent.ticket) && new Set(entries.filter(e => e.gone !== 2).map(e => e.agent.space)).size < 2;
-    let home = 0, cards = 0, used = lead, widest = lead;
-    const fit = (more, chips) => {
-      if (!used || (chips || cards < PER_ROW) && used + more <= end) return;
+    const lone = new Set(entries.filter(e => e.gone !== 2 && !e.agent.ticket).map(e => e.agent.space)).size < 2;
+    let home = 0, cards = 0, used = 0, widest = 0;
+    const fit = (more, count = 1) => {
+      if (!used || cards + count <= PER_ROW && used + more <= end) return;
       home++; cards = 0; used = 0;
     };
     for (const group of Object.values(Object.groupBy(entries, e => e.agent.space))) {
-      const space = group[0].agent.space, hidden = many && !lone && folded(space);
+      const space = group[0].agent.space, bare = lone && !isEpic(space), apart = space === first?.agent.space ? NEAR : APART, hidden = many && !bare && folded(space);
       let drawer = null;
       if (many) {
-        const block = lone || group.every(e => e.gone === 2) ? 0 : APART + blockOf(group);
+        const block = bare || group.every(e => e.gone === 2) ? 0 : apart + blockOf(group);
         if (block) fit(block + w); // a block stays with its first card
-        drawers.push(drawer = { space, home, hidden, group, block, cards: [] });
+        drawers.push(drawer = { space, home, hidden, group, block, apart, cards: [] });
         used += block;
       }
       for (const e of group) {
-        if (e.gone !== 2) fit(size(e), e.chips);
+        if (e.gone !== 2) fit(size(e) + (e.grid ? along : 0), e.grid && !along ? 0 : 1);
         if (drawer?.home !== home) drawers.push(drawer = { space, home, hidden, group: null, block: 0, cards: [] });
         drawer.cards.push(e);
         if (e.gone === 2) continue;
@@ -634,9 +744,12 @@ export default class AgentBoard extends View {
       }
     }
     // The rows are centered together, as they are with nothing folded, so folding moves none.
-    const pad = Math.max(0, Math.floor((width - widest) / 2));
+    // While tickets are open they stay where they were, or as near as leaves room for all.
+    const middle = Math.max(0, Math.floor((width - widest) / 2));
+    if (!entries.some(e => e.agent.ticket && e.gone !== 2)) this.shutPad = middle;
+    const pad = ticketsOpen() ? Math.max(0, Math.min(this.shutPad ?? middle, width - widest)) : this.shutPad ?? middle;
     let row = 0;
-    cards = 0; used = lead;
+    cards = 0; used = 0;
     for (const d of drawers) {
       d.id = `${d.space}-${d.home}`;
       d.count = d.cards.filter(e => e.gone !== 2).length;
@@ -645,7 +758,8 @@ export default class AgentBoard extends View {
       d.all = sum(d.cards);
       d.row = null; // hidden, with no block to show
       if (d.hidden && !d.group) continue;
-      if (used && (count && cards + count > PER_ROW || used + d.block + d.full > Math.min(end, width - pad - shift(row)))) { row++; cards = 0; used = 0; }
+      const next = there.some(e => e.grid) ? along : 0, abreast = count + (next ? 1 : 0);
+      if (used && (abreast && cards + abreast > PER_ROW || used + d.block + d.full + next > Math.min(end, width - pad - shift(row)))) { row++; cards = 0; used = 0; }
       d.row = row;
       used += d.block + (d.hidden ? 0 : d.full);
       cards += d.hidden ? 0 : count;
@@ -662,38 +776,42 @@ export default class AgentBoard extends View {
 
   // What to light: the focused agent's card, and those that need you. While a space is
   // hidden, its block stands for its cards.
-  spots(drawers, { w, size, sum, most, pad }, lead, colorOf) {
+  spots(drawers, { w, size, sum, most, pad }, home, colorOf) {
     const row = CARD_HEIGHT + 2 * ABOVE;
     const sheets = new Map();
     const x = {}, calls = [], g = this.floating() ? this.grab : null;
     this.boxes = new Map();
     let card = null, block = null;
-    const { address, space } = this.last.find(e => e.agent.focused)?.agent ?? {};
+    const here = hereTicket(), { address, space } = this.last.find(e => e.agent.focused)?.agent ?? (here === null ? {} : { space: home });
     for (const d of drawers) {
       if (d.row === null) continue;
-      const left = x[d.row] ?? EDGE + pad + shift(d.row) + (d.row ? 0 : lead), top = 4 + d.row * row + this.scroll.offset().y;
+      const left = x[d.row] ?? EDGE + pad + shift(d.row), top = 4 + d.row * row + this.scroll.offset().y;
       const cards = left + d.block;
-      const wide = d.block > APART + BLOCK; // an epic's, as high as a card
+      const wide = d.block > d.apart + BLOCK; // an epic's, as high as a card
       if (d.block) {
-        const box = { ...(wide ? { x: left + APART + 3, y: top + ABOVE, w: EPIC - 6, h: CARD_HEIGHT, radius: 11 } : { x: left + APART + 2, y: top + ABOVE + 8, w: 44, h: 41, radius: 8 }),
+        const box = { ...(wide ? { x: left + d.apart + 3, y: top + ABOVE, w: EPIC - 6, h: CARD_HEIGHT, radius: 11 } : { x: left + d.apart + 2, y: top + ABOVE + 8, w: 44, h: 41, radius: 8 }),
           moves: FOLD, color: colorOf(d.space), sunk: this.sunk(`space:${d.space}`) };
         if (d.space === space) block = { ...box, of: address };
         else if (d.hidden && d.group.some(needsYou)) calls.push({ ...box, of: d.space });
       }
       // What the sheet under the space goes around, as it is drawn.
-      const items = sheets.get(d.space) ?? [], y = 4 + d.row * row + ABOVE;
+      const owner = isEpic(d.space) ? home : d.space, items = sheets.get(owner) ?? [], y = 4 + d.row * row + ABOVE;
       const item = (x, w, y0, h, r, low = false) => items.push({ row: d.row, x0: x, x1: x + w, y0, y1: y0 + h, r, low });
-      if (wide) item(left + APART + 3, EPIC - 6, y, CARD_HEIGHT, 11);
-      else if (d.block) item(left + APART + 4, 40, y + 9, 42, 9, true);
-      sheets.set(d.space, items);
+      if (wide) item(left + d.apart + 3, EPIC - 6, y, CARD_HEIGHT, 11);
+      else if (d.block) item(left + d.apart + 4, 40, y + 9, 42, 9, true);
+      sheets.set(owner, items);
       if (!d.hidden) d.cards.filter(e => e.gone !== 2).forEach((e, i, there) => {
         const x = cards + sum(there.slice(0, i)) + 3;
-        if (e.chips) {
+        if (e.grid) {
           const n = Math.min(e.chips, 2 * most), pairs = Math.floor(n / 2);
           item(x + 2, 40, y + 9, 42, 9, true);
           if (pairs) item(x + BLOCK, pairs * CHIP - 4, y, CARD_HEIGHT, 7);
           if (n % 2) item(x + BLOCK + pairs * CHIP, CHIP - 4, y, (CARD_HEIGHT - 4) / 2, 7, true);
         } else item(x, w - 6, y, CARD_HEIGHT, 11);
+        const chip = e.chips ? chips().shown.findIndex(x => x.ticket === here) : -1;
+        if (chip >= 0) card = { x: x + BLOCK + Math.floor(chip / 2) * CHIP, y: top + ABOVE + (chip % 2) * (CARD_HEIGHT + 4) / 2, w: CHIP - 4, h: SMALL,
+          radius: 5.6, moves: FOLD, color: colorOf(d.space), sunk: this.sunk(`ticket:${here}`), of: `chip:${here}` };
+        else if (e.grid && here !== null && !ticketInBar()) card = { x, y: top + ABOVE + 8, w: 44, h: 41, radius: 8, moves: FOLD, color: colorOf(d.space), sunk: this.sunk("bar:tickets"), of: e.agent.address };
         const box = { x: cards + sum(there.slice(0, i)) + 3, y: top + ABOVE, w: size(e) - 6, h: CARD_HEIGHT, radius: 11, moves: FOLD, color: colorOf(d.space), sunk: this.sunk(keyOf(e.agent)), of: e.agent.address };
         this.boxes.set(box.of, { ...box });
         if (g?.address === box.of && !g.dropped) Object.assign(box, { x: g.x, y: g.y, moves: 1 });
@@ -727,21 +845,20 @@ export default class AgentBoard extends View {
         cx.timer.after(0, findLogos);
         cx.timer.every(LOGOS_MS, findLogos);
       }
-      cx.timer.after(0, () => { this.settle(); this.assign(); this.colorSpaces(); });
+      this.room(); // drawn again when it changes
+      cx.timer.after(0, cx => { this.settle(cx); this.assign(); this.colorSpaces(); });
       return div().size_full();
     }
-    const view = ticketsShown() ? "tickets" : "agents";
-    // The other cards take their places at once.
-    if (this.view !== view) { this.view = view; this.last = null; this.leaving = this.now = this.was = this.grab = null; }
-    const ROW = CARD_HEIGHT + 2 * ABOVE, byTicket = view === "tickets";
-    const home = byTicket ? projectSpace() : null, lead = byTicket ? (home ? 2 : 1) * BLOCK : 0;
-    const cards = this.withLeaving(this.dragged(view === "tickets" ? this.shown(t) : entries), cx), many = byTicket || new Set(cards.map(e => e.agent.space)).size > 1;
-    const { drawers, rows, w, size, sum, most, pad, shown } = this.place(cards, many, lead), was = this.before(drawers);
+    if (!isOpen()) this.drag = null;
+    if (isOpen() && entries.some(e => conductor(e.agent))) this.flaps.show(this.running(), cx);
+    const ROW = CARD_HEIGHT + 2 * ABOVE, home = projectSpace();
+    const cards = this.withLeaving(this.dragged(entries), cx), many = new Set(cards.map(e => e.agent.space)).size > 1;
+    const { drawers, rows, w, size, sum, most, pad, shown } = this.place(cards, many), was = this.before(drawers);
     const height = Math.min(MAX_ROWS, shown) * ROW + 8;
     this.height = height;
-    // Of a space's sheet, and of the light under its cards.
-    const colorOf = space => byTicket ? "#d9b48a" : mix(spaceColor(t, space), "#d08a45", 0.2);
-    const { spot: at, calls, sheets } = this.ready ? this.spots(drawers, { w, size, sum, most, pad }, lead, colorOf) : { spot: null, calls: [], sheets: new Map() };
+    // Of a space's sheet, which is around its tickets too, and of the light under its cards.
+    const colorOf = space => mix(spaceColor(t, isEpic(space) ? home : space), "#d08a45", 0.2);
+    const { spot: at, calls, sheets } = this.ready ? this.spots(drawers, { w, size, sum, most, pad }, home, colorOf) : { spot: null, calls: [], sheets: new Map() };
     const active = spaces().find(s => s.active)?.id;
     const held = [...sheets].map(([id, items]) => ({ id, items, here: id === active, color: colorOf(id) })).filter(x => x.items.length);
     const scrolled = this.scroll.offset().y, wraps = this.wraps.draw(cx, held, scrolled);
@@ -758,9 +875,14 @@ export default class AgentBoard extends View {
     if (shared("agent-bar.bottom") !== bottom) cx.timer.after(0, () => setShared("agent-bar.bottom", bottom));
     // For hints too: how many columns of tickets there is room for.
     if (chipColumns() !== most) cx.timer.after(0, () => setShared("agent-bar.chip-columns", most));
-    // For a window that isn't a terminal, to start below the bar.
-    const covers = isOpen() ? height : 0;
+    // For a mod's window with no terminal beside it, to start below the bar.
+    const covers = isOpen() && !terminalShown() ? height : 0;
     if (shared("top-bar.covers") !== covers) cx.timer.after(0, () => setShared("top-bar.covers", covers));
+    if (this.tickets !== ticketsOpen()) {
+      if (this.tickets !== undefined) { this.turned = Date.now(); cx.timer.after(FOLD.duration + 60, cx => cx.notify()); }
+      this.tickets = ticketsOpen();
+    }
+    const turning = Date.now() - (this.turned ?? 0) < FOLD.duration + 50;
     // Where things go is animated once the bar has been measured.
     const moving = (el, ...properties) => this.ready ? properties.reduce((el, p) => el.transition(p, FOLD), el) : el;
     return moving(div().id("board-frame").relative().w_full().h(height).overflow_hidden()
@@ -776,15 +898,13 @@ export default class AgentBoard extends View {
         .when(Boolean(float), el => el.cursor_grabbing()).px(EDGE).items_start().text_size(12.5)
         .child(this.flow.draw(cx, this.colors(t), this.whereabouts(), spot, calls, [wraps], panes(held, scrolled)))
         .child(v_flex().id("board-rows").flex_1().min_w(0).h_full().py(4).overflow_y_scroll().track_scroll(this.scroll)
-          .when(!cards.length && !byTicket, el => el.child(div().px(8).py(9).text_size(12).text_color(t.dim).child("Nothing open.")))
+          .when(!cards.length, el => el.child(div().px(8).py(9).text_size(12).text_color(t.dim).child("Nothing open.")))
           // Only widths move, and the layout carries the rest of the row. A drawer has a slot
           // in every row it can be in (ids must differ, or they share an animation), and slides shut in one and open in another. Its cards
           // hang from its right end, so they slide behind what is before them at full size.
           .children(Array.from({ length: rows }, (_, r) => moving(
             h_flex().id(`board-row-${r}`).h(r < shown ? ROW : 0).flex_none().items_start().overflow_hidden(), "height")
             .child(moving(div().id(`board-pad-${r}`).flex_none().h(ROW).w(pad + shift(r)), "width"))
-            .children(byTicket && !r ? this.backBlocks(t, home).map(el => div().py(ABOVE).flex_none().child(el)) : [])
-            .when(byTicket && !r && !cards.length, el => el.child(div().px(8).py(12).text_size(12).text_color(t.dim).child("No open tickets.")))
             .children(drawers.filter(d => r <= d.home).flatMap(d => {
               const here = d.row === r, drawn = here || was.get(d.id) === r, open = here && !d.hidden;
               const slot = (name, width) => moving(div().id(`board-${name}-${d.id}-in-${r}`).relative().flex_none().w(width).h(ROW).overflow_hidden(), "width");
@@ -792,8 +912,8 @@ export default class AgentBoard extends View {
                 ...(d.group ? [slot("block", here ? d.block : 0)
                   .children(drawn ? [div().absolute().top(ABOVE).right(0).child(this.separator(t, d.group, r))] : [])] : []),
                 slot("drawer", open ? d.full : 0).children(drawn ? [
-                  // While a gap closes, what is before it stays.
-                  (d.count < d.cards.length ? div().left(0).w(d.all) : div().right(0).w(d.full)).absolute().top(0).h(ROW)
+                  // While a gap closes, or tickets open or close, what is before it stays.
+                  (d.count < d.cards.length || turning ? div().left(0).w(d.all) : div().right(0).w(d.full)).absolute().top(0).h(ROW)
                     .children(d.cards.map((e, i) => moving(h_flex().id(`board-place-${e.agent.address}-in-${r}`).absolute().top(0)
                       .left(sum(d.cards.slice(0, i).filter(e => e.gone !== 2))), "left").w(size(e)).h(ROW).justify_center().py(ABOVE)
                       .when(e.agent.address === float?.address, el => el.opacity(0)).child(this.card(t, e, !open, r, size(e) - 6))))] : []),

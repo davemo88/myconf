@@ -224,6 +224,14 @@
       "resizable": false
     },
     {
+      "id": "agent-room",
+      "type": "row",
+      "children": [],
+      "size": {
+        "px": 0
+      }
+    },
+    {
       "id": "work",
       "type": "column",
       "children": [

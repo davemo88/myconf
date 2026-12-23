@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 APP = Path.home() / ".config/herdr-app"
 CORE = Path.home() / ".config/herdr-core"
 IMPORT = 'import { hint } from "./hint.js";\n'
-SHARED = ("hint.js", "callsign.js", "fold.js", "sessions.js", "tickets.js")  # kept in agent-board, copied to hints
+SHARED = ("hint.js", "callsign.js", "fold.js", "sessions.js", "tickets.js", "grid.js")  # kept in agent-board, copied to hints
 
 # generated mod: (shipped mod, {file: [(anchor, replacement)]}); an empty anchor is the start
 PATCHES = {
