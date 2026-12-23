@@ -3,13 +3,16 @@
 // overlay takes the keyboard, and draws the letters of the links in the terminal.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, checking, closeOverlay, exec, focused, notify, panes, props, run, setShared, settings, shared, spaces, terminalRows, terminals, window } from "herdr";
+import { checking, closeOverlay, exec, focused, notify, panes, props, run, setShared, settings, shared, spaces, terminalRows, terminals, window } from "herdr";
 import { callsigns, initials } from "./callsign.js";
+import { clickables, forget, offer } from "./clickables.js";
 import { folded, toggleFold } from "./fold.js";
+import { sessions } from "./sessions.js";
 import { KEY_HEIGHT, keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
 const MAX_LINKS = 12;
+const DRAW_MS = 50; // other mods draw once more, to be asked what can be clicked
 const HOLD_MS = 110; // the last key is seen going down before the jump
 const URL = /https?:\/\/[^\s<>"'`│┃|]+/g;
 
@@ -80,23 +83,26 @@ async function openLink(url) {
 
 // Only what is on screen: open cards, the blocks before them, panes side by side, links in the terminal.
 function collect() {
+  const clicks = clickables();
+  if (clicks.over) return clicks.targets;
   const bar = shared("agent-bar")?.open ?? true;
   // With one space there is nothing to fold (as in agent-board).
-  const inBar = [...new Set(agents().map(a => a.space))], many = inBar.length > 1;
+  const cards = sessions(), inBar = [...new Set(cards.map(a => a.space))], many = inBar.length > 1;
   const active = spaces().find(s => s.active);
   const shown = panes().filter(p => p.tab === active?.tabs.find(tab => tab.active)?.id);
   const goTo = (key, command, args) => ({ key, act: () => run(command, args) });
   const signs = callsigns();
   const starts = initials([...signs.values()]);
   return [
-    ...(bar ? agents().filter(a => !(many && folded(a.space))).map(a => ({
-      label: starts.get(signs.get(a.address)),
+    ...(bar ? cards.filter(a => !(many && folded(a.space))).map(a => ({
+      label: a.plain ? undefined : starts.get(signs.get(a.address)),
       ...goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane }),
     })) : []),
     ...(bar && many ? inBar.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
     ...(shown.length > 1 ? shown.map(p => goTo(`pane:${p.pane}`, "pane.focus", { pane: p.pane })) : []),
     ...(shown.length === 1 ? links(shown[0], bar ? shared("agent-bar.bottom") ?? 0 : 0) : [])
       .map(link => ({ key: `link:${link.url}`, act: () => openLink(link.url), link })),
+    ...clicks.targets,
   ];
 }
 
@@ -104,18 +110,28 @@ export default class Hints extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.typed = "";
+    this.targets = [];
+    if (checking()) return;
+    this.back = focused()?.pane;
+    this.up = false;
+    offer();
+    forget();
+    this.publish();
+    this.handle.focus();
+    cx.timer.after(DRAW_MS, cx => this.start(cx));
+  }
+
+  start(cx) {
+    if (this.left) return;
     const targets = collect();
     const used = targets.flatMap(x => x.label ?? []);
     const labels = labelsFor(targets.length - used.length, used);
-    this.targets = targets.map(target => ({ ...target, label: target.label ?? labels.shift() }));
-    if (checking()) return;
-    if (!targets.length) return cx.timer.after(0, () => this.leave());
-    this.back = focused()?.pane;
+    this.targets = targets.map(target => ({ ...target, label: target.label ?? labels.shift() })).filter(x => x.label);
+    if (!this.targets.length) return this.leave();
     // Drawn pressed first, so the keys spring up.
-    this.up = false;
     this.publish();
+    cx.notify();
     cx.timer.after(20, cx => { this.up = true; this.publish(); cx.notify(); });
-    this.handle.focus();
   }
 
   close() {
@@ -133,6 +149,7 @@ export default class Hints extends View {
   }
 
   leave() {
+    if (this.left) return;
     this.left = true;
     setShared("hints", null);
     closeOverlay(props().overlay);

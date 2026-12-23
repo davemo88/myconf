@@ -16,6 +16,11 @@
       "title": "Hide or show this space's agents",
       "command": "agent-board.fold",
       "words": "fold collapse space agents"
+    },
+    {
+      "title": "New space in a folder…",
+      "command": "agent-board.open",
+      "words": "open directory project"
     }
   ]
 }

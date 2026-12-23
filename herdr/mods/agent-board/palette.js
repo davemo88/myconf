@@ -1,7 +1,6 @@
-// The colors of the background for a space: its logo's main ones, or shades around a
-// single color.
+// The hues of a space's logo or paint, and the background's colors for them.
 
-const LEVEL = 205; // the brightest channel of every color, so that no logo glares
+const LEVEL = 205; // the brightest channel of every color, so that none glares
 
 function toHsv([r, g, b]) {
   const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
@@ -35,10 +34,13 @@ export function mainHues(pixels) {
   return hues.sort((a, b) => a[0] - b[0]);
 }
 
-export function palette(hues) {
-  if (hues.length > 2) return hues.map(([h, s]) => fromHsv(h, s, LEVEL));
-  // Too few to flow: add darker and slightly shifted ones around them.
-  return hues.flatMap(([h, s]) => [fromHsv(h, s, LEVEL), fromHsv((h + 338) % 360, s, LEVEL * 0.6), fromHsv(h, s, LEVEL * 0.85), fromHsv((h + 22) % 360, s, LEVEL * 0.7)]);
+// Street lamps at night: pools of amber light, with embers between them. The space's
+// main hue only leans them, from orange for blue ones to gold for yellow ones.
+const LAMP = 30, LEAN = 5;
+
+export function palette([[hue]]) {
+  const h = LAMP + LEAN * Math.cos((hue - 60) * Math.PI / 180);
+  return [fromHsv(h, 0.82, LEVEL), fromHsv(h - 4, 0.86, LEVEL * 0.55), fromHsv(h + 3, 0.7, LEVEL * 0.95), fromHsv(h - 3, 0.84, LEVEL * 0.7)];
 }
 
 export const hueOf = color => toHsv([1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16))).slice(0, 2);

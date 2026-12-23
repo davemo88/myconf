@@ -16,6 +16,7 @@
     "cmd-[": "agent.prev",
     "cmd-shift-l": "layout.switch",
     "cmd-n": {"command": "tab.new", "args": {"argv": ["claude"]}},
+    "cmd-o": "agent-board.open",
     "cmd-p": "mod.open:picker",
     "cmd-f": "mod.open:hints",
     "cmd-shift-p": "app.palette",
