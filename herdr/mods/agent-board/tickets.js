@@ -1,6 +1,6 @@
 // Chuggy's tickets, as chips or as cards. The `chuggy-bar` mod shares the open ones, grouped
 // by epic; one window, the `chuggy-ticket` mod in a tab, shows whichever was clicked last,
-// or with 0 the list of them all.
+// or with 0 what `chuggy.place` says: the list of them all, that of the epics, or an epic.
 
 import { panes, run, setShared, shared, spaces } from "herdr";
 
@@ -44,16 +44,19 @@ export function openTicket(number) {
   run("tab.move", { index: (spaces().find(s => s.active)?.tabs.length ?? 0) + 1 }); // last, so no other card moves
 }
 
-// All of them: their cards, and the list in their window.
-export function listTickets() {
-  showTickets(true);
+// What their block does: cards or chips. The window is left as it is.
+export const toggleTickets = () => showTickets(!ticketsOpen());
+
+// The project's pages, as in the navigation of Chuggy's console.
+export const PLACES = [{ place: "tickets", name: "Tickets" }, { place: "epics", name: "Epics" }];
+export function openPlace(place) {
+  setShared("chuggy.place", place);
   openTicket(0);
 }
-
-// What their block does; with none open it only shows the list.
-export function toggleTickets() {
-  if (ticketsOpen()) showTickets(false);
-  else listTickets();
+// The one you are at, a ticket being among the tickets and an epic among the epics.
+export function herePlace() {
+  const at = hereTicket();
+  return at === null ? null : !at && /^epic/.test(shared("chuggy.place") ?? "") ? "epics" : "tickets";
 }
 
 export const isEpic = space => space.startsWith("epic:");

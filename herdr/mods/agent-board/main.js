@@ -13,7 +13,7 @@ import { findLogos, logoHues, logoOf } from "./logos.js";
 import { ninePatch } from "./nine.js";
 import { folded, toggleFold } from "./fold.js";
 import { sessions } from "./sessions.js";
-import { CHIP_COLUMNS, chipColumns, chips, epicScene, hereTicket, isEpic, listTickets, openTicket, projectSpace, showTickets, ticketCards, ticketInBar, tickets, ticketsOpen, toggleTickets, windowTicket } from "./tickets.js";
+import { CHIP_COLUMNS, chipColumns, chips, epicScene, PLACES, herePlace, hereTicket, isEpic, openPlace, openTicket, projectSpace, showTickets, ticketCards, ticketInBar, tickets, ticketsOpen, toggleTickets, windowTicket } from "./tickets.js";
 import { cell, findNode, roomHeight, stripHeight, terminalShown } from "./grid.js";
 import { Flaps } from "./flaps.js";
 import { Flow, PRESS, SCAN_MS } from "./flow.js";
@@ -33,6 +33,7 @@ const SLIDE_MS = 200;
 const REST_MS = 50; // until the layout reads as it was just set
 const GROW = { check: 1, start: 150, most: 400 }; // ms: how often to look whether the terminals have grown, and how long to wait
 const BLOCK = 48, EPIC = 148; // the widths of a space's block and of an epic's, with its picture
+const NAV = 194; // the width of the card with the project's pages
 const NEAR = 1; // the room before the first epic, after the tickets' block
 const FOLD = { duration: 260, easing: "ease-in-out" };
 const SINK = 3, DOWN = 140; // how far what you press goes down, in px, and the least time it stays there
@@ -52,6 +53,8 @@ const LOGO = 20, LOGOS_MS = 5000; // its size, as the status icon's, and how oft
 const needsYou = e => e.state.waiting && !e.agent.focused && !e.gone;
 // An agent that directs others: its card is made like their hat.
 const conductor = a => /-conductor$/.test(a.app ?? "");
+// Not the project's pages, nor its tickets as chips.
+const isCard = e => !e.grid && !e.nav;
 // A card's name among the hints.
 const keyOf = a => a.ticket ? a.address : `agent:${a.address}`;
 const blockOf = group => group[0].agent.ticket?.epic ? EPIC : BLOCK;
@@ -94,9 +97,11 @@ function slab({ path, count, end }, address) {
 
 // Chuggy's enamel chips, from the pictures and by the colors of its machine theme
 // (kit/finish.ts there): a card's with the ticket's state, and a small ticket.
+const KEY = 32; // the height of a steel key
 const CHIP_HEIGHT = 23, CHIP_CAP = 12, SMALL = (CARD_HEIGHT - 4) / 2;
 const GREY = "#5c6466"; // of the chip that says how many more there are
 const channels = color => [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+const STEEL = { dark: "#474d4f", light: "#dfe3df" }; // its keys, and the one you are at the other way around
 const pale = ([r, g, b]) => (r * 0.299 + g * 0.587 + b * 0.114) / 255 > 0.68;
 function enamel(color) {
   const parts = channels(color), mean = parts.reduce((sum, x) => sum + x, 0) / 3, deep = pale(parts) ? 0.86 : 0.6;
@@ -119,6 +124,16 @@ function enamelled(el, color, height) {
 const stateChip = ({ label, icon, color }) => enamelled(h_flex().w(126).gap(4), color, CHIP_HEIGHT)
   .child(svg(icon).size(14).text_color(inkOn(color)))
   .child(div().text_size(12).font_semibold().text_color(inkOn(color)).child(label));
+
+// As a button there, `w` wide.
+function steelKey(el, color, w) {
+  const piece = (side, w) => image(`mods/chuggy-bar/materials/key-${side}.png`).w(w).h(KEY);
+  const cut = () => div().absolute().top(0).h(KEY).overflow_hidden();
+  return el.relative().flex_none().w(w).h(KEY).gap(5).items_center().justify_center().rounded(5).bg(color)
+    .child(cut().left(0).w(CHIP_CAP).child(piece("l", CHIP_CAP)))
+    .child(cut().left(CHIP_CAP).right(CHIP_CAP).child(piece("c", 1000)))
+    .child(cut().right(0).w(CHIP_CAP).child(piece("r", CHIP_CAP)));
+}
 
 const BLOCKED = { permission: "Needs permission", question: "Has a question", auth: "Needs sign-in" };
 
@@ -288,7 +303,7 @@ export default class AgentBoard extends View {
       return this.toggle(cx, () => showTickets(false));
     }
     if (!showing) { this.opened = !isOpen(); if (this.opened) this.toggle(cx); }
-    if (showing) showTickets(false); else listTickets();
+    showTickets(!showing);
   }
 
   show() {
@@ -390,14 +405,16 @@ export default class AgentBoard extends View {
   }
 
   // The project's tickets come after its last card: their block, then a chip each or,
-  // when open, an epic's block and a card each. Their window has no card of its own: the
-  // ticket in it is lit, or their block when it shows the list.
+  // when open, an epic's block and a card each. Before them is the card with the project's
+  // pages. Their window has no card of its own: the ticket in it is lit, or else that card.
   withTickets(all) {
     const space = projectSpace(), there = all.filter(e => e.agent.space === space);
     if (!space || !there.length) return all;
     const entries = all.filter(e => !e.agent.mod), mine = entries.filter(e => e.agent.space === space);
     const open = ticketsOpen(), from = mine.length ? entries.indexOf(mine[0]) : entries.length;
-    return entries.toSpliced(from, mine.length, ...mine,
+    const nav = { nav: true, title: "Chuggy", state: {}, helpers: [], agent: { plain: true, address: `nav:${space}`, space,
+      space_name: there[0].agent.space_name, focused: hereTicket() !== null && !ticketInBar() } };
+    return entries.toSpliced(from, mine.length, ...mine, nav,
       { grid: true, chips: open ? 0 : Math.min(tickets().length, 2 * chipColumns()), title: "Tickets", state: {}, helpers: [],
         agent: { plain: true, address: `chips:${space}`, space, space_name: there[0].agent.space_name, focused: false } },
       ...(open && !folded(space) ? this.ticketEntries() : []));
@@ -407,6 +424,26 @@ export default class AgentBoard extends View {
   ticketsBlock(t, id, tip, act) {
     return this.keyBlock(t, id, "bar:tickets", tip, act,
       svg("mods/chuggy-bar/icons/tickets.svg").absolute().top(9).left(11).size(22).text_color(t.foreground));
+  }
+
+  // Chuggy's navigation: the project, and a key for each of its pages.
+  navCard(t, { agent: a, gone }, hidden, row, width) {
+    const here = herePlace(), light = pale(channels(t.background)), w = (width - 2 * 8 - 4) / PLACES.length;
+    const key = ({ place, name }) => {
+      const on = place === here, color = STEEL[on === light ? "dark" : "light"], ink = inkOn(color), id = `nav-${place}-in-${row}`;
+      const el = steelKey(h_flex().id(`board-${id}`), color, w)
+        .child(svg(`mods/chuggy-bar/icons/${place}.svg`).relative().size(15).text_color(ink))
+        .child(div().relative().text_size(12.5).font_semibold().text_color(ink).child(name))
+        .children(hidden || gone ? [] : hint(t, `nav:${place}`));
+      return hidden || gone ? el : this.button(id, `nav:${place}`, el, `Show the ${name.toLowerCase()} of ${shared("chuggy.project")}`, () => openPlace(place));
+    };
+    return v_flex().id(`board-${a.address}-in-${row}`).relative().flex_none().w(gone ? 0 : width).h(CARD_HEIGHT).px(8).pb(1).gap(2).justify_center()
+      .when(Boolean(gone), el => el.overflow_hidden()).rounded(11).bg(t.raised + "80").border_1().border_color(t.border)
+      .children(slab(PLATED, a.address))
+      .child(h_flex().relative().w_full().h(20).gap(6).items_center()
+        .child(image("mods/chuggy-bar/logo.png").size(18).flex_none())
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(shared("chuggy.project") ?? "Chuggy")))
+      .child(h_flex().relative().gap(4).children(PLACES.map(key)));
   }
 
   keyBlock(t, id, key, tip, act, face) {
@@ -425,13 +462,13 @@ export default class AgentBoard extends View {
     const drawn = [
       ...shown.map(x => button(`chip-${x.ticket}`, `ticket:${x.ticket}`, chip(`chip-${x.ticket}`, x.color, String(x.ticket))
         .children(hidden || gone ? [] : hint(t, `ticket:${x.ticket}`)), [`#${x.ticket}`, x.title, x.state].join(" · "), () => openTicket(x.ticket))),
-      ...(more > 0 ? [button("chip-more", "chip-more", chip("chip-more", GREY, `+${more}`), "Show all the tickets", listTickets)] : []),
+      ...(more > 0 ? [button("chip-more", "chip-more", chip("chip-more", GREY, `+${more}`), "Show all the tickets", toggleTickets)] : []),
     ];
     // Down, then to the right.
     const line = from => h_flex().gap(4).children(drawn.filter((_, i) => i % 2 === from));
     // The block before them makes them cards, and those chips again.
     return h_flex().id(`board-${a.address}-in-${row}`).flex_none().w(gone ? 0 : width).h(CARD_HEIGHT).items_center().when(Boolean(gone), el => el.overflow_hidden())
-      .child(this.ticketsBlock(t, `board-chips-in-${row}`, !tickets().length ? "Show the ticket list" : ticketsOpen() ? "Hide the tickets" : "Show the tickets", hidden || gone ? null : toggleTickets).relative().mr(4))
+      .child(this.ticketsBlock(t, `board-chips-in-${row}`, !tickets().length ? "No open tickets" : ticketsOpen() ? "Hide the tickets" : "Show the tickets", hidden || gone || !tickets().length ? null : toggleTickets).relative().mr(4))
       .child(v_flex().flex_1().min_w(0).h(CARD_HEIGHT).gap(4).child(line(0)).child(line(1)));
   }
 
@@ -515,16 +552,17 @@ export default class AgentBoard extends View {
         .when(hidden, el => el.child(h_flex().absolute().right(-1).bottom(-1).h(17).min_w(17).px(4).gap(2).items_center().justify_center()
           .rounded(9).bg(t.background).border_1().border_color(waiting ? waiting.color : t.border)
           .text_size(10.5).font_bold().text_color(t.foreground)
-          .children(waiting ? [waiting.emoji] : []).child(String(group.filter(e => !e.gone && !e.grid).length))))
+          .children(waiting ? [waiting.emoji] : []).child(String(group.filter(e => !e.gone && isCard(e)).length))))
         .children(hint(t, `space:${space}`));
     return h_flex().w(blockOf(group)).h(CARD_HEIGHT).flex_none().items_center().justify_center().child(
-      this.button(`space-${space}-in-${row}`, `space:${space}`, block, `${hidden ? "Show" : "Hide"} ${space_name} (${group.filter(e => !e.grid).length})`, () => toggleFold(space)));
+      this.button(`space-${space}-in-${row}`, `space:${space}`, block, `${hidden ? "Show" : "Hide"} ${space_name} (${group.filter(isCard).length})`, () => toggleFold(space)));
   }
 
   // The title has the first line to itself; everything that changes is below it.
   // A ticket's card is the same, with its number for the callsign.
   card(t, entry, hidden, row, width) {
     if (entry.grid) return this.chipGrid(t, entry, hidden, row, width);
+    if (entry.nav) return this.navCard(t, entry, hidden, row, width);
     const { agent: a, title, callsign, state, msg, helpers, gone } = entry;
     // Someone waiting shows how their last message ended: that is where the question is.
     const ending = state.waiting && entry.said;
@@ -635,7 +673,7 @@ export default class AgentBoard extends View {
 
   // Put its tab where the card is nearest to a place it can have.
   arrange(g) {
-    const cards = this.last.filter(e => !e.gone && !e.grid && e.agent.space === g.space).map(e => e.agent);
+    const cards = this.last.filter(e => !e.gone && isCard(e) && e.agent.space === g.space).map(e => e.agent);
     const places = cards.map(a => this.boxes.get(a.address));
     const rest = cards.filter(a => a.tab !== g.tab), mine = cards.filter(a => a.tab === g.tab);
     const at = mine.findIndex(a => a.address === g.address);
@@ -715,8 +753,8 @@ export default class AgentBoard extends View {
     // the block before it, with its first card.
     const first = ticketsOpen() ? entries.find(e => e.agent.ticket && e.gone !== 2) : null;
     const along = first ? NEAR + blockOf([first]) + w : 0;
-    const size = e => e.grid ? BLOCK + (along ? 0 : Math.min(most, Math.ceil(e.chips / 2)) * CHIP + 2) : w;
-    const sum = list => list.reduce((sum, e) => sum + size(e), 0), counted = list => list.filter(e => !e.grid).length;
+    const size = e => e.nav ? NAV : e.grid ? BLOCK + (along ? 0 : Math.min(most, Math.ceil(e.chips / 2)) * CHIP + 2) : w;
+    const sum = list => list.reduce((sum, e) => sum + size(e), 0), counted = list => list.filter(isCard).length;
     const drawers = [];
     // Down to one space, as soon as the last card of the other is gone: no blocks. An epic always has one.
     const lone = new Set(entries.filter(e => e.gone !== 2 && !e.agent.ticket).map(e => e.agent.space)).size < 2;
@@ -735,7 +773,7 @@ export default class AgentBoard extends View {
         used += block;
       }
       for (const e of group) {
-        if (e.gone !== 2) fit(size(e) + (e.grid ? along : 0), e.grid && !along ? 0 : 1);
+        if (e.gone !== 2) fit(size(e) + (e.grid ? along : 0), isCard(e) || e.grid && along ? 1 : 0);
         if (drawer?.home !== home) drawers.push(drawer = { space, home, hidden, group: null, block: 0, cards: [] });
         drawer.cards.push(e);
         if (e.gone === 2) continue;
@@ -807,11 +845,10 @@ export default class AgentBoard extends View {
           item(x + 2, 40, y + 9, 42, 9, true);
           if (pairs) item(x + BLOCK, pairs * CHIP - 4, y, CARD_HEIGHT, 7);
           if (n % 2) item(x + BLOCK + pairs * CHIP, CHIP - 4, y, (CARD_HEIGHT - 4) / 2, 7, true);
-        } else item(x, w - 6, y, CARD_HEIGHT, 11);
+        } else item(x, size(e) - 6, y, CARD_HEIGHT, 11);
         const chip = e.chips ? chips().shown.findIndex(x => x.ticket === here) : -1;
         if (chip >= 0) card = { x: x + BLOCK + Math.floor(chip / 2) * CHIP, y: top + ABOVE + (chip % 2) * (CARD_HEIGHT + 4) / 2, w: CHIP - 4, h: SMALL,
           radius: 5.6, moves: FOLD, color: colorOf(d.space), sunk: this.sunk(`ticket:${here}`), of: `chip:${here}` };
-        else if (e.grid && here !== null && !ticketInBar()) card = { x, y: top + ABOVE + 8, w: 44, h: 41, radius: 8, moves: FOLD, color: colorOf(d.space), sunk: this.sunk("bar:tickets"), of: e.agent.address };
         const box = { x: cards + sum(there.slice(0, i)) + 3, y: top + ABOVE, w: size(e) - 6, h: CARD_HEIGHT, radius: 11, moves: FOLD, color: colorOf(d.space), sunk: this.sunk(keyOf(e.agent)), of: e.agent.address };
         this.boxes.set(box.of, { ...box });
         if (g?.address === box.of && !g.dropped) Object.assign(box, { x: g.x, y: g.y, moves: 1 });

@@ -9,7 +9,7 @@ import { clickables, forget, offer } from "./clickables.js";
 import { folded, toggleFold } from "./fold.js";
 import { MARGIN, PAD_X, PAD_Y, cell, roomHeight, stripHeight } from "./grid.js";
 import { sessions } from "./sessions.js";
-import { chips, openTicket, projectSpace, ticketCards, ticketsOpen, toggleTickets } from "./tickets.js";
+import { PLACES, chips, openPlace, openTicket, projectSpace, ticketCards, tickets, ticketsOpen, toggleTickets } from "./tickets.js";
 import { KEY_HEIGHT, keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
@@ -93,7 +93,8 @@ function collect() {
       ...(a.ticket ? { key: a.address, act: () => openTicket(a.ticket.ticket) } : goTo(`agent:${a.address}`, "pane.focus", { pane: a.pane })),
     })) : []),
     ...(theirs ? [
-      { key: "bar:tickets", act: toggleTickets },
+      ...PLACES.map(({ place }) => ({ key: `nav:${place}`, act: () => openPlace(place) })),
+      ...(tickets().length ? [{ key: "bar:tickets", act: toggleTickets }] : []),
       ...(open ? [] : chips().shown).map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
     ] : []),
     ...(bar ? blocks.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
