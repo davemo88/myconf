@@ -99,3 +99,10 @@ export function chips() {
   const shown = [...all].sort(asListed).slice(0, some);
   return { shown, more: all.length - shown.length };
 }
+
+// The same of a folded epic's, given as listed.
+export const FOLDED_COLUMNS = 4;
+export function foldedChips(all) {
+  const room = 2 * FOLDED_COLUMNS, shown = all.slice(0, all.length > room ? room - 1 : room);
+  return { shown, more: all.length - shown.length };
+}

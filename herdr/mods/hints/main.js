@@ -9,7 +9,7 @@ import { clickables, forget, offer } from "./clickables.js";
 import { folded, toggleFold } from "./fold.js";
 import { MARGIN, PAD_X, PAD_Y, cell, roomHeight, stripHeight } from "./grid.js";
 import { sessions } from "./sessions.js";
-import { PLACES, chips, openPlace, openTicket, projectSpace, ticketCards, ticketsOpen, toggleTickets } from "./tickets.js";
+import { PLACES, chips, foldedChips, openPlace, openTicket, projectSpace, ticketCards, ticketsOpen, toggleTickets } from "./tickets.js";
 import { KEY_HEIGHT, keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
@@ -81,6 +81,8 @@ function collect() {
   const away = space => many && folded(space), theirs = bar && inBar.includes(project) && !away(project);
   const ticketed = theirs && open ? ticketCards() : [];
   const cards = [...all.filter(a => !away(a.space)), ...ticketed.filter(a => !folded(a.space))];
+  // A folded epic has small chips.
+  const small = [...new Set(ticketed.map(a => a.space))].filter(folded).flatMap(space => foldedChips(ticketed.filter(a => a.space === space).map(a => a.ticket)).shown);
   const blocks = [...(many ? inBar : []), ...new Set(ticketed.map(a => a.space))];
   const active = spaces().find(s => s.active);
   const shown = panes().filter(p => p.tab === active?.tabs.find(tab => tab.active)?.id);
@@ -95,7 +97,7 @@ function collect() {
     ...(theirs ? [
       ...PLACES.map(({ place }) => ({ key: `nav:${place}`, act: () => openPlace(place) })),
       { key: "bar:tickets", act: toggleTickets },
-      ...(open ? [] : chips().shown).map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
+      ...(open ? small : chips().shown).map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
     ] : []),
     ...(bar ? blocks.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
     ...(shown.length > 1 ? shown.map(p => goTo(`pane:${p.pane}`, "pane.focus", { pane: p.pane })) : []),
