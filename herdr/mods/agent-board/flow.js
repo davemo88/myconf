@@ -31,7 +31,7 @@ const BEAM = { color: "#ffd9a0", trail: 150, line: 2, bloom: 30 };
 const EDGE = { color: "#0a0603", wide: 260, tall: 36, alpha: "90" };
 
 // The light under the card you are on: a bright rim, and a glow in rings [reach, alpha].
-const GLIDE = { duration: 420, easing: "ease-in-out" };
+const GLIDE = { duration: 900, easing: "ease-in-out" };
 const PANES = 16;
 // The same light flares up under those that need you, and fades.
 const CALL = { rise: 180, stay: 350, fall: 1900 };

@@ -38,7 +38,7 @@ const BLOCK = 48; // the width of a space's block
 // An epic's tickets lie in a tray, under a line with its picture and title. Its row is
 // higher for that, by `lip` over the cards and `foot` under them; what else is in the row
 // stays at the top, so that nothing moves when the tickets open. Folded, it holds small chips.
-const TRAY = { lead: APART, lip: 24, foot: 4, radius: 14, shut: FOLDED_COLUMNS * CHIP + 2 };
+const TRAY = { lead: APART, lip: 26, foot: 4, radius: 14, shut: FOLDED_COLUMNS * CHIP + 2 };
 const NAV = 194; // the width of the card with the project's pages
 const FOLD = { duration: 260, easing: "ease-in-out" };
 const SINK = 3, DOWN = 140; // how far what you press goes down, in px, and the least time it stays there
@@ -89,15 +89,16 @@ const plate = () => ninePatch("mods/agent-board/concrete/raised", { inset: 10, w
 // cut to fit, and a right end.
 const SLAB = 900;
 const CONCRETE = { path: "concrete/photo", count: 4, end: 60 };
+const CAST_TRAY = { path: "concrete/tray", count: 3, end: 60, long: 1700, high: CARD_HEIGHT + TRAY.lip + TRAY.foot }; // the same, for epics
 const FELT = { path: "materials/felt", count: 1, end: 54 }; // their hat, for conductors: its cloth, cord, visor and badge
 const PLATED = { path: "materials/plate", count: 4, end: 54 }; // painted steel, for tickets and their window, as in Chuggy's own list
 
-function slab({ path, count, end }, address) {
+function slab({ path, count, end, long = SLAB, high = CARD_HEIGHT }, address) {
   const piece = side => image(`mods/agent-board/${path}-${Math.abs(hash(address) >> 3) % count}-${side}.png`);
-  const height = CARD_HEIGHT - 2;
+  const height = high - 2;
   return [
     div().absolute().top(0).left(0).right(end).h(height).overflow_hidden()
-      .child(piece("l").absolute().top(0).left(0).w(SLAB).h(height)),
+      .child(piece("l").absolute().top(0).left(0).w(long).h(height)),
     piece("r").absolute().top(0).right(0).w(end).h(height),
   ];
 }
@@ -554,20 +555,21 @@ export default class AgentBoard extends View {
     return el.left(wanted && this.nudged ? WIGGLE.by : 0).spring("left", WIGGLE.spring);
   }
 
-  // Under an epic's cards. Where it lies is in `spots`.
-  trayWell({ id, x, y, w, h }) {
-    const at = (name, y) => ["left", "top", "width"].reduce((el, side) => el.transition(side, FOLD),
-      div().id(`board-${name}-${id}`).absolute().left(x).top(y).w(w).h(h).rounded(TRAY.radius));
-    return [at("tray-edge", y + 1).bg("#ffffff1c"), at("tray", y).bg("#0c0a09").border_1().border_color("#000000")];
+  // Under an epic's cards, of concrete as the agents' are. Where it lies is in `spots`.
+  trayWell(t, { id, space, x, y, w, h }) {
+    return ["left", "top", "width"].reduce((el, side) => el.transition(side, FOLD),
+      div().id(`board-tray-${id}`).absolute().left(x).top(y).w(w).h(h).rounded(TRAY.radius).border_1().border_color(t.border).children(slab(CAST_TRAY, space)));
   }
 
   // Over them: the epic's train, number and title, and how many tickets it has. Clicking it folds them.
   trayHead(t, { id, x, y, w, space, name, epic, count, first, shut }) {
-    const key = `space:${space}`, small = text => div().flex_none().text_size(11.5).text_color(t.muted).child(text);
-    const head = h_flex().id(`board-tray-line-${id}`).w_full().h(TRAY.lip).px(9).gap(6).items_center()
-      .children(epic ? [image(epicScene(epic.number)).flex_none().w(26).h(16).rounded(3),
+    const key = `space:${space}`, small = text => div().flex_none().text_size(11.5).text_color(mix(t.muted, t.foreground, 0.3)).child(text);
+    const head = h_flex().id(`board-tray-line-${id}`).w_full().h(TRAY.lip).pl(5).pr(10).pt(2).gap(6).items_center().justify_between()
+      // On a raised plate that fits it, as an agent's name is.
+      .child(h_flex().relative().flex_initial().min_w(0).h(22).pl(epic ? 5 : 9).pr(9).gap(6).items_center().child(plate())
+      .children(epic ? [image(epicScene(epic.number)).relative().flex_none().w(23).h(14).rounded(3),
         h_flex().flex_none().gap(3).items_center().child(svg("mods/chuggy-bar/icons/epics.svg").size(12).text_color(t.muted)).child(small(String(epic.number)))] : [])
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).line_height(1.4).font_semibold().text_color(t.foreground).child(name))
+      .child(div().flex_initial().min_w(0).truncate().text_size(12.5).line_height(1.4).font_semibold().text_color(t.foreground).child(name)))
       .child(small(first ? String(count) : "continued"))
       .children(first ? hint(t, key) : []);
     return ["left", "top", "width"].reduce((el, side) => el.transition(side, FOLD),
@@ -1015,7 +1017,7 @@ export default class AgentBoard extends View {
         .child(this.flow.draw(cx, this.colors(t), this.whereabouts()))
         .child(v_flex().id("board-rows").relative().flex_1().min_w(0).h_full().px(EDGE).py(4).overflow_y_scroll().track_scroll(this.scroll)
           // Behind the cards, and scrolled with them.
-          .child(div().absolute().top(0).left(0).w_full().h(this.content).overflow_hidden().child(wraps).children(trays.flatMap(tray => this.trayWell(tray))).children(this.flow.lights(spot, calls, panes(held))))
+          .child(div().absolute().top(0).left(0).w_full().h(this.content).overflow_hidden().child(wraps).children(trays.map(tray => this.trayWell(t, tray))).children(this.flow.lights(spot, calls, panes(held))))
           .when(!cards.length, el => el.child(div().px(8).py(9).text_size(12).text_color(t.dim).child("Nothing open.")))
           // Only widths move, and the layout carries the rest of the row. A drawer has a slot
           // in every row it can be in (ids must differ, or they share an animation), and slides shut in one and open in another. Its cards
