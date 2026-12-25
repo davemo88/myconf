@@ -7,7 +7,8 @@ import { appHome, checking, exec, nextCommand, notify, props, readTextFile, sett
 import { backlinks, folderOf, isNote, linked, noteOf, parts, resolve, search, titleOf, tree } from "./notes.js";
 import { nameOf, show, showing, vaults } from "./vaults.js";
 
-const LIST = 250, NARROW = 720, PAGE = 780, WIDE = 1100, ROW = 26, MOST = 60;
+const LIST = 270, NARROW = 720, ROW = 28, MOST = 60;
+const PAGE = 1360, WIDE = 1600, PICTURE = 1000, TEXT = 18; // widths at most: of text, of tables with pictures, of a picture; and the text's size
 const SAVE_MS = 600, SETTLE_MS = 150;
 
 export default class Vault extends View {
@@ -193,7 +194,7 @@ export default class Vault extends View {
     if (this.editor || !this.texts.has(this.note)) return;
     const t = theme();
     this.base = this.texts.get(this.note).text;
-    this.editor = EditorState.new({ language: "markdown", value: this.base, soft_wrap: true, line_numbers: false, folding: false, font_size: 15,
+    this.editor = EditorState.new({ language: "markdown", value: this.base, soft_wrap: true, line_numbers: false, folding: false, font_size: TEXT,
       font_family: settings().font_family,
       syntax: { heading: t.ansi4, strong: t.foreground, code: t.ansi2, quote: t.muted, list: t.ansi3, link: t.ansi6 } });
     this.editor.on("change", (_e, cx) => {
@@ -335,7 +336,7 @@ export default class Vault extends View {
         ? this.row(t, "make", 0, i === at, cx => this.pick(i, cx)).child(div().flex_none().child("+")).child(div().flex_1().min_w(0).truncate().child(`Create “${result.make}”`))
         : this.row(t, `found-${result.path}`, 0, i === at, cx => this.pick(i, cx)).child(v_flex().flex_1().min_w(0).py(4)
           .child(div().w_full().truncate().text_color(t.foreground).child(titleOf(result.path)))
-          .child(div().w_full().truncate().text_size(11.5).text_color(t.dim).child(result.line ?? folderOf(result.path)))));
+          .child(div().w_full().truncate().text_size(12.5).text_color(t.dim).child(result.line ?? folderOf(result.path)))));
     }
     return tree([...this.texts.keys()], this.open).map(x => x.folder
       ? this.row(t, `folder-${x.folder}`, x.depth, false, () => { if (!this.open.delete(x.folder)) this.open.add(x.folder); })
@@ -345,10 +346,10 @@ export default class Vault extends View {
   }
 
   sidebar(t) {
-    return v_flex().w(LIST).h_full().flex_none().min_h(0).p(10).gap(8).border_r_1().border_color(t.border).text_size(13)
+    return v_flex().w(LIST).h_full().flex_none().min_h(0).p(10).gap(8).border_r_1().border_color(t.border).text_size(14)
       .child(h_flex().h(32).flex_none().px(9).gap(7).items_center().rounded(8).border_1().border_color(t.border).bg(t.background)
         .child(svg("mods/workspace-chrome/search.svg").size(14).flex_none().text_color(t.dim))
-        .child(Input.new(this.input).flex_1().h_full().text_size(13).text_color(t.foreground)))
+        .child(Input.new(this.input).flex_1().h_full().text_size(14).text_color(t.foreground)))
       .child(v_flex().id("notes").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.listScroll).children(this.list(t)))
       .child(h_flex().flex_none().justify_between().items_center().text_size(12).text_color(t.dim)
         .child(div().flex_1().min_w(0).truncate().child(`${nameOf(this.vault)} · ${this.texts.size} notes`))
@@ -364,7 +365,7 @@ export default class Vault extends View {
   picture(t, { picture, width }, room) {
     const path = resolve(this.files, picture, this.note);
     if (!path) return div().text_size(13).text_color(t.dim).child(`No picture “${picture}”`);
-    const [w, h] = this.sizes.get(path) ?? [1600, 900], wide = Math.min(room, width || w, 1.2 * PAGE);
+    const [w, h] = this.sizes.get(path) ?? [1600, 900], wide = Math.min(room, width || w, PICTURE);
     // A click shows it full size, in Preview.
     return div().id(`picture-${path}`).flex_none().on_click(() => exec("/usr/bin/open", ["-a", "Preview", `${this.vault}/${path}`]))
       .child(image(`${this.pictures}/${path}`).w(wide).h(wide * h / w).rounded(6));
@@ -380,15 +381,15 @@ export default class Vault extends View {
       if (part.picture) return this.picture(t, part, narrow);
       if (!part.rows) return div().w(narrow).child(this.text(`${id}-${i}`, part.text));
       const columns = Math.max(...part.rows.map(row => row.length)), w = (wide - 12 * (columns - 1)) / columns;
-      return v_flex().w(wide).gap(16).children(part.rows.map((row, y) => h_flex().items_start().gap(12).children(row.map((cell, x) => v_flex().w(w).flex_none().gap(5).text_size(13).text_color(t.muted)
+      return v_flex().w(wide).gap(16).children(part.rows.map((row, y) => h_flex().items_start().gap(12).children(row.map((cell, x) => v_flex().w(w).flex_none().gap(5).text_size(TEXT - 3).text_color(t.muted)
         .children(cell.map((piece, n) => piece.picture ? this.picture(t, piece, w) : div().w_full().child(this.text(`${id}-${i}-${y}-${x}-${n}`, piece.text))))))));
     };
     if (this.from?.note !== this.note) this.from = { note: this.note, notes: backlinks(this.texts, this.files, this.note) };
     const from = this.from.notes;
-    return v_flex().id("page").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll).items_center().py(20).gap(12).text_size(15).line_height(1.55).text_color(t.foreground)
+    return v_flex().id("page").flex_1().min_h(0).w_full().overflow_y_scrollbar().track_scroll(this.scroll).items_center().py(24).gap(14).text_size(TEXT).line_height(1.55).text_color(t.foreground)
       .children(this.parts().map((part, i) => h_flex().w(wide).flex_none().justify_center().child(draw(part, i))))
       .child(v_flex().w(narrow).flex_none().pt(18).pb(30).gap(8).children(from.length ? [
-        div().w_full().border_t_1().border_color(t.border).pt(12).text_size(12.5).text_color(t.dim).child("Linked from"),
+        div().w_full().border_t_1().border_color(t.border).pt(12).text_size(14).text_color(t.dim).child("Linked from"),
         h_flex().flex_wrap().gap(6).children(from.map(path => this.button(t, `from-${path}`, titleOf(path), cx => this.go(path, cx)))),
       ] : []));
   }

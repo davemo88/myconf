@@ -561,11 +561,12 @@ export default class AgentBoard extends View {
     return [at("tray-edge", y + 1).bg("#ffffff1c"), at("tray", y).bg("#0c0a09").border_1().border_color("#000000")];
   }
 
-  // Over them: the epic's train and title, and how many tickets it has. Clicking it folds them.
+  // Over them: the epic's train, number and title, and how many tickets it has. Clicking it folds them.
   trayHead(t, { id, x, y, w, space, name, epic, count, first, shut }) {
     const key = `space:${space}`, small = text => div().flex_none().text_size(11.5).text_color(t.muted).child(text);
     const head = h_flex().id(`board-tray-line-${id}`).w_full().h(TRAY.lip).px(9).gap(6).items_center()
-      .children(epic ? [image(epicScene(epic.number)).flex_none().w(26).h(16).rounded(3)] : [])
+      .children(epic ? [image(epicScene(epic.number)).flex_none().w(26).h(16).rounded(3),
+        h_flex().flex_none().gap(3).items_center().child(svg("mods/chuggy-bar/icons/epics.svg").size(12).text_color(t.muted)).child(small(String(epic.number)))] : [])
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).line_height(1.4).font_semibold().text_color(t.foreground).child(name))
       .child(small(first ? String(count) : "continued"))
       .children(first ? hint(t, key) : []);
