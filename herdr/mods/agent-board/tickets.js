@@ -44,8 +44,8 @@ export function openTicket(number) {
   run("tab.move", { index: (spaces().find(s => s.active)?.tabs.length ?? 0) + 1 }); // last, so no other card moves
 }
 
-// What their block does: cards or chips. The window is left as it is.
-export const toggleTickets = () => showTickets(!ticketsOpen());
+// What their block does: cards or chips, and with none open, nothing. The window is left as it is.
+export const toggleTickets = () => { if (tickets().length) showTickets(!ticketsOpen()); };
 
 // The project's pages, as in the navigation of Chuggy's console.
 export const PLACES = [{ place: "tickets", name: "Tickets" }, { place: "epics", name: "Epics" }];
@@ -61,10 +61,16 @@ export function herePlace() {
 
 export const isEpic = space => space.startsWith("epic:");
 
+// The order of Chuggy's list of tickets: by state, then the newest first.
+const RANK = { Escalated: 0, Finalization: 1, Evaluation: 2, "Your review": 2, Work: 3, Ready: 4, Blocked: 5 };
+const rank = x => RANK[x.state] ?? 9;
+const asListed = (a, b) => rank(a) - rank(b) || b.ticket - a.ticket;
+
 // With the fields of an agent that the bar needs. The one in the window you are at is focused.
+// The epics stay in their own order, those in none last, and each has its tickets as listed.
 export function ticketCards() {
-  const at = hereTicket();
-  return tickets().map(x => ({
+  const at = hereTicket(), epic = x => x.epic?.number ?? Number.MAX_SAFE_INTEGER;
+  return [...tickets()].sort((a, b) => epic(a) - epic(b) || asListed(a, b)).map(x => ({
     ticket: x, plain: true, address: `ticket:${x.ticket}`, space: groupOf(x), space_name: x.epic?.title ?? "No epic",
     focused: x.ticket === at, since: x.since,
   }));
@@ -76,7 +82,6 @@ export function ticketCards() {
 // wherever its first tab is, which changes as tabs move.
 export const CHIP_COLUMNS = 15; // at most, and fewer in a narrow window
 export const chipColumns = () => shared("agent-bar.chip-columns") ?? CHIP_COLUMNS;
-const RANK = { "Your review": 0, Escalated: 0, Work: 1, Evaluation: 1, Finalization: 1, Ready: 2, Blocked: 3 };
 
 export function projectSpace() {
   const project = shared("chuggy.project") ?? tickets()[0]?.project, has = text => (text ?? "").split(/[^\p{L}\p{N}]+/u).includes(project);
@@ -88,10 +93,9 @@ export function projectSpace() {
   return most?.n ? most.id : undefined;
 }
 
-// By number, so a chip stays where it is when its ticket's status changes. With more
-// than fit, those that matter least are left out, and the last chip says how many.
+// As listed. With more than fit, the end is left out, and the last chip says how many.
 export function chips() {
   const all = tickets(), room = 2 * chipColumns(), some = all.length > room ? room - 1 : room;
-  const shown = [...all].sort((a, b) => (RANK[a.state] ?? 4) - (RANK[b.state] ?? 4) || a.ticket - b.ticket).slice(0, some);
-  return { shown: shown.sort((a, b) => a.ticket - b.ticket), more: all.length - shown.length };
+  const shown = [...all].sort(asListed).slice(0, some);
+  return { shown, more: all.length - shown.length };
 }

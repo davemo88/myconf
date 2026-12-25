@@ -9,7 +9,7 @@ import { clickables, forget, offer } from "./clickables.js";
 import { folded, toggleFold } from "./fold.js";
 import { MARGIN, PAD_X, PAD_Y, cell, roomHeight, stripHeight } from "./grid.js";
 import { sessions } from "./sessions.js";
-import { PLACES, chips, openPlace, openTicket, projectSpace, ticketCards, tickets, ticketsOpen, toggleTickets } from "./tickets.js";
+import { PLACES, chips, openPlace, openTicket, projectSpace, ticketCards, ticketsOpen, toggleTickets } from "./tickets.js";
 import { KEY_HEIGHT, keycaps } from "./hint.js";
 
 const LETTERS = "fjdkslaghrueiwotyvncmpbxqz";
@@ -77,7 +77,7 @@ function collect() {
   const bar = shared("agent-bar")?.open ?? true;
   // With one space there is nothing to fold, but an epic always has its block (as in agent-board).
   const project = projectSpace(), open = ticketsOpen(), found = sessions(), known = found.some(a => a.space === project);
-  const all = known ? found.filter(a => !a.mod) : found, inBar = [...new Set([...all.map(a => a.space), ...(known ? [project] : [])])], many = inBar.length > 1;
+  const all = known ? found.filter(a => a.mod !== "chuggy-ticket") : found, inBar = [...new Set([...all.map(a => a.space), ...(known ? [project] : [])])], many = inBar.length > 1;
   const away = space => many && folded(space), theirs = bar && inBar.includes(project) && !away(project);
   const ticketed = theirs && open ? ticketCards() : [];
   const cards = [...all.filter(a => !away(a.space)), ...ticketed.filter(a => !folded(a.space))];
@@ -94,7 +94,7 @@ function collect() {
     })) : []),
     ...(theirs ? [
       ...PLACES.map(({ place }) => ({ key: `nav:${place}`, act: () => openPlace(place) })),
-      ...(tickets().length ? [{ key: "bar:tickets", act: toggleTickets }] : []),
+      { key: "bar:tickets", act: toggleTickets },
       ...(open ? [] : chips().shown).map(x => ({ key: `ticket:${x.ticket}`, act: () => openTicket(x.ticket) })),
     ] : []),
     ...(bar ? blocks.map(space => ({ key: `space:${space}`, act: () => toggleFold(space) })) : []),
@@ -136,23 +136,30 @@ export default class Hints extends View {
   close() {
     if (checking()) return;
     setShared("hints", null);
-    if (!this.left) this.giveBack(); // closed by its command
+    if (!this.left) { this.giveBack(); this.wake(); } // closed by its command
   }
 
   // This kind of overlay doesn't return the keyboard by itself.
   giveBack() { if (this.back) run("pane.focus", { pane: this.back }); }
 
+  // A mod's pane isn't told that it has the keyboard again: tell it, if you are still there.
+  wake() {
+    const mod = panes().find(p => p.pane === this.back)?.mod;
+    if (mod && focused()?.pane === this.back) run(`${mod}.focus`);
+  }
 
   publish() {
     setShared("hints", { typed: this.typed, up: this.up, pressed: this.chosen?.key, labels: Object.fromEntries(this.targets.map(x => [x.key, x.label])) });
   }
 
-  leave() {
+  leave(then) {
     if (this.left) return;
     this.left = true;
     setShared("hints", null);
     closeOverlay(props().overlay);
     this.giveBack();
+    then?.();
+    this.wake();
   }
 
   key(e, cx) {
@@ -177,8 +184,7 @@ export default class Hints extends View {
 
   go(target) {
     if (this.left) return;
-    this.leave();
-    target.act();
+    this.leave(() => target.act());
   }
 
   // The keys of a link stand on its middle, everywhere it is on screen.

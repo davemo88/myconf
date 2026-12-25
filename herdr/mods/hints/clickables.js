@@ -12,7 +12,8 @@ const EVENT = { position: { x: 0, y: 0 }, modifiers: {}, click_count: 1 };
 const ids = new WeakMap(), found = new Map(); // a copy's number, and what it last drew
 let copies = 0, chosen = null;
 
-export const offer = () => { globalThis[Symbol.for("hints.within")] = within; };
+// Chuggy's mods look under a name of their own.
+export const offer = () => { for (const name of ["hints.within", "chuggy.drawn"]) globalThis[Symbol.for(name)] = within; };
 export const forget = () => { found.clear(); chosen = null; };
 
 // What was drawn since `forget`. An overlay lies over everything else, so then only it counts.

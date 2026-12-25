@@ -6,7 +6,7 @@
 
 import { Background, PathBuilder, div, image } from "gpui-kit";
 
-const WIDTH = 3600, HEIGHT = 360; // the clouds' size; they hang from the bar's bottom
+const WIDTH = 3600, HEIGHT = 648; // the clouds' size; they hang from the bar's bottom
 const BAND = 620, BANDS = 8;
 const FADE = 4000;
 // Going to another agent, or clicking the bar, pushes the clouds along and lets more
@@ -18,15 +18,15 @@ const PULSE = { opacity: 0.92, rise: 220, fall: 1700 };
 
 // Periods are ms, there and back, and don't line up, so it hardly ever repeats.
 const CLOUDS = [
-  { name: "cloud-a", from: 0, to: -900, period: 610000 },
-  { name: "cloud-b", from: -900, to: 0, period: 470000 },
+  { name: "tall-cloud-a", from: 0, to: -900, period: 610000 },
+  { name: "tall-cloud-b", from: -900, to: 0, period: 470000 },
 ];
 const COLORS = { from: 0, to: -BAND * 2, period: 530000 };
 const STRANDS = { across: 389000, down: 213000, breathe: 77000 };
 
 // The tube: a beam that scans down it now and then, with a fading trail, and its dark edges.
 export const SCAN_MS = 15000;
-const SCAN = { duration: 7000, easing: "linear" };
+const SCAN = { duration: 12600, easing: "linear" };
 const BEAM = { color: "#ffd9a0", trail: 150, line: 2, bloom: 30 };
 const EDGE = { color: "#0a0603", wide: 260, tall: 36, alpha: "90" };
 
@@ -65,7 +65,7 @@ const glass = scan => {
   const dark = EDGE.color + EDGE.alpha, clear = EDGE.color + "00";
   return div().absolute().top(0).left(0).size_full().overflow_hidden()
     .child(beam(scan))
-    .children([0, WIDTH / 2].map(left => image("mods/agent-board/flow/screen.webp").absolute().bottom(0).left(left).w(WIDTH / 2).h(HEIGHT)))
+    .children([0, WIDTH / 2].map(left => image("mods/agent-board/flow/tall-screen.webp").absolute().bottom(0).left(left).w(WIDTH / 2).h(HEIGHT)))
     .child(div().absolute().top(0).left(0).h_full().w(EDGE.wide).child(gradient(dark, clear)))
     .child(div().absolute().top(0).right(0).h_full().w(EDGE.wide).child(gradient(clear, dark)))
     .child(div().absolute().top(0).left(0).w_full().h(EDGE.tall).child(gradient(dark, clear, 180)));
@@ -138,16 +138,8 @@ export class Flow {
     cx.notify();
   }
 
-  // Call from render. `colors` are two or more, as #rrggbb; `place` is where the person is,
-  // and `spot` the box { x, y, w, h, radius, sunk } to light from below, if any:
-  // `of` says whose it is, and `moves` how cards move.
-  // `calls` are such boxes too, for those that need you. `sheets` lie under the lights,
-  // and `panes` { x, y, w, h, color } split the bar between the spaces, to color the light.
-  draw(cx, colors, place, spot, calls = [], sheets = [], panes = []) {
-    // It glides to another agent, and keeps up with a card that is moved.
-    const was = this.spot;
-    if (spot && was && ["x", "y", "w", "h"].some(k => spot[k] !== was[k])) this.glide = spot.of === was.of ? spot.moves : GLIDE;
-    this.spot = spot;
+  // Call from render. `colors` are two or more, as #rrggbb; `place` is where the person is.
+  draw(cx, colors, place) {
     if (this.place !== undefined && this.place !== place) this.pulse(cx);
     this.place = place;
     const key = colors.join();
@@ -173,19 +165,31 @@ export class Flow {
           .left(i ? this.move.to - RANGE : -this.move.to).transition("left", { duration: Math.round(this.move.duration), easing: this.move.easing })
           .child(div().id(`flow-${name}`).absolute().bottom(0).w(2 * WIDTH).h(HEIGHT).loop("left", drift)
             .children([0, WIDTH].map(left => image(`mods/agent-board/flow/${name}.webp`).absolute().top(0).left(left).w(WIDTH).h(HEIGHT)))))))
-      .child(glass(this.beam))
-      .children(sheets)
-      .children(calls.map(box => this.lamp(`call-${box.of}`, box, box.moves, el => el.opacity(this.calling ? 1 : 0)
-        .transition("opacity", { duration: this.calling ? CALL.rise : CALL.fall, easing: "ease-out" })).child(light(`flow-call-${box.of}`, box.color, box))))
+      .child(glass(this.beam));
+  }
+
+  // What goes among the cards, behind them. `spot` is the box { x, y, w, h, radius, sunk }
+  // to light from below, if any: `of` says whose it is, and `moves` how cards move.
+  // `calls` are such boxes too, for those that need you; `panes` { x, y, w, h, color }
+  // split the bar between the spaces, to color the light.
+  lights(spot, calls, panes) {
+    // It glides to another agent, and keeps up with a card that is moved.
+    const was = this.spot;
+    if (spot && was && ["x", "y", "w", "h"].some(k => spot[k] !== was[k])) this.glide = spot.of === was.of ? spot.moves : GLIDE;
+    this.spot = spot;
+    return [
+      ...calls.map(box => this.lamp(`call-${box.of}`, box, box.moves, el => el.opacity(this.calling ? 1 : 0)
+        .transition("opacity", { duration: this.calling ? CALL.rise : CALL.fall, easing: "ease-out" })).child(light(`flow-call-${box.of}`, box.color, box))),
       // The light is one, behind the spaces: what of it is behind each has that one's color,
       // so it changes as it crosses from one to the next. There are always as many panes,
       // for the light to be on its way in all of them.
-      .children(spot ? Array.from({ length: PANES }, (_, i) => {
+      ...(spot ? Array.from({ length: PANES }, (_, i) => {
         const { x = 0, y = 0, w = 0, h = 0, color } = panes[i] ?? {};
         return div().id(`flow-pane-${i}`).absolute().left(x).top(y).w(w).h(h).overflow_hidden().child(
           div().absolute().left(-x).top(-y).size_full().child(
             this.lamp(`light-${i}`, spot, this.glide ?? GLIDE).children(color ? [light(`flow-light-${i}`, color, spot)] : [])));
-      }) : []);
+      }) : []),
+    ];
   }
 
   // Light those that need you for a moment.

@@ -18,7 +18,12 @@ HERE = Path(__file__).resolve().parent
 APP = Path.home() / ".config/herdr-app"
 CORE = Path.home() / ".config/herdr-core"
 IMPORT = 'import { hint } from "./hint.js";\n'
-SHARED = ("hint.js", "callsign.js", "fold.js", "sessions.js", "tickets.js", "grid.js")  # kept in agent-board, copied to hints
+# kept in agent-board, copied to the other mods
+SHARED = {
+    "hints": ("hint.js", "callsign.js", "fold.js", "sessions.js", "tickets.js", "grid.js"),
+    "launcher": ("hint.js",),
+    "vault": (),
+}
 
 # generated mod: (shipped mod, {file: [(anchor, replacement)]}); an empty anchor is the start
 PATCHES = {
@@ -77,8 +82,10 @@ def link(source, target):
 
 def main():
     files = patched()
-    for file in SHARED:
-        shutil.copyfile(HERE / "mods/agent-board" / file, HERE / "mods/hints" / file)
+    for mod, names in SHARED.items():
+        for file in names:
+            shutil.copyfile(HERE / "mods/agent-board" / file, HERE / "mods" / mod / file)
+    shutil.copyfile(HERE / "mods/vault/vaults.js", HERE / "mods/agent-board/vaults.js")
     for name, (source, _) in PATCHES.items():
         target = APP / "mods" / name
         shutil.copytree(APP / "mods" / source, target, dirs_exist_ok=True)
@@ -87,7 +94,7 @@ def main():
     for (name, file), text in files.items():
         (APP / "mods" / name / file).write_text(text)
 
-    for mod in ("agent-board", "hints"):
+    for mod in ("agent-board", *SHARED):
         link(HERE / "mods" / mod, APP / "mods" / mod)
     link(HERE / "layouts/board.json", APP / "layouts/board.json")
     link(HERE / "settings.json", APP / "settings.json")

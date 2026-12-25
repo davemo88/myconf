@@ -135,7 +135,7 @@ function trace(path, loop, rects) {
 
 // The bar split between the spaces, as { x, y, w, h, color }: each has its part of a row,
 // halfway to the next space and the next row, and to the bar's edges and beyond.
-export function panes(spaces, scrolled) {
+export function panes(spaces) {
   const FAR = 9999, rows = new Map();
   for (const { color, items } of spaces) for (const p of items) {
     const row = rows.get(p.row) ?? rows.set(p.row, { y0: p.y0, y1: p.y1, parts: [] }).get(p.row), last = row.parts.at(-1);
@@ -148,7 +148,7 @@ export function panes(spaces, scrolled) {
     const top = r ? (all[r - 1].y1 + row.y0) / 2 : -FAR, bottom = all[r + 1] ? (row.y1 + all[r + 1].y0) / 2 : FAR;
     return row.parts.map((part, i) => {
       const left = i ? (row.parts[i - 1].x1 + part.x0) / 2 : -FAR, right = row.parts[i + 1] ? (part.x1 + row.parts[i + 1].x0) / 2 : FAR;
-      return { x: left, y: top + scrolled, w: right - left, h: bottom - top, color: part.color };
+      return { x: left, y: top, w: right - left, h: bottom - top, color: part.color };
     });
   });
 }
@@ -156,8 +156,8 @@ export function panes(spaces, scrolled) {
 export class Wraps {
   shown = new Map(); // by space: its sheets, the last one current and any others fading out
 
-  // Call from render. `spaces` are { id, color, here, items }, and `y` how far it is scrolled.
-  draw(cx, spaces, y) {
+  // Call from render. `spaces` are { id, color, here, items }.
+  draw(cx, spaces) {
     const now = new Map(spaces.map(s => [s.id, s]));
     for (const id of new Set([...this.shown.keys(), ...now.keys()])) {
       const sheets = this.shown.get(id) ?? [], space = now.get(id), key = space ? JSON.stringify(space.items) : "";
@@ -176,7 +176,7 @@ export class Wraps {
       });
     }
     const paint = ({ rects, loops }, path, color) => globalThis.window.paint_path(loops.reduce((path, loop) => trace(path, loop, rects), path).build(), color).absolute().top(0).left(0).size_full();
-    return div().absolute().left(0).top(y).size_full().children([...this.shown].flatMap(([id, sheets]) => sheets.filter(s => s.key).map(s => {
+    return div().absolute().left(0).top(0).size_full().children([...this.shown].flatMap(([id, sheets]) => sheets.filter(s => s.key).map(s => {
       const rects = pieces(s.items), shape = { rects, loops: outlines(rects) }, on = s.up && s === sheets.at(-1);
       return div().id(`wrap-${id}-${s.n}`).absolute().top(0).left(0).size_full().opacity(on ? 1 : 0).transition("opacity", FADE)
         .child(paint(shape, PathBuilder.fill(), "#0a060390"))

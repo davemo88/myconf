@@ -1,0 +1,8 @@
+{
+  "title": "Vault",
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    { "title": "Open the vault", "command": "agent-board.vault", "words": "obsidian notes markdown" }
+  ]
+}

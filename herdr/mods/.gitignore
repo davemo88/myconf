@@ -5,3 +5,5 @@ hints/fold.js
 hints/sessions.js
 hints/tickets.js
 hints/grid.js
+launcher/hint.js
+agent-board/vaults.js

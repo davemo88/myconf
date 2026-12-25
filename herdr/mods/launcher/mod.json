@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Start an agent",
+  "overlay": { "kind": "dialog", "width": 440, "height": 126, "frame": "none" },
+  "palette": [
+    { "title": "Start an agent", "command": "mod.open", "args": { "name": "launcher" }, "words": "new claude codex launch" }
+  ]
+}

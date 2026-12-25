@@ -1,0 +1,14 @@
+#!/bin/sh
+# Give Herdr.app the icon in ../icon, as Finder's Get Info would; `app-icon reset` puts its
+# own back. An update of Herdr may undo it: run it again. The Dock shows it after a restart of Herdr.
+app=/Applications/Herdr.app
+image="$(cd "$(dirname "$0")/../icon" && pwd)/disco.png"
+[ "$1" = reset ] && image=
+exec osascript -l JavaScript - "$image" "$app" <<'JS'
+ObjC.import("AppKit");
+function run([image, app]) {
+  const icon = image ? $.NSImage.alloc.initWithContentsOfFile(image) : $();
+  if (image && icon.isNil()) throw new Error("cannot read " + image);
+  if (!$.NSWorkspace.sharedWorkspace.setIconForFileOptions(icon, app, 0)) throw new Error("could not set the icon of " + app);
+}
+JS

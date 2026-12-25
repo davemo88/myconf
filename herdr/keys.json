@@ -15,13 +15,14 @@
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",
     "cmd-shift-l": "layout.switch",
-    "cmd-n": {"command": "tab.new", "args": {"argv": ["claude"]}},
+    "cmd-n": {"command": "tab.new", "args": {"argv": ["sh", "-c", "\"$@\"; case $? in 126|127) ;; *) ~/.local/bin/herdr-core kill \"$HC_TERMINAL_ID\" ;; esac", "sh", "claude"]}},
+    "cmd-a": "mod.open:launcher",
+    "cmd-e": "agent-board.vault",
     "cmd-o": "agent-board.open",
     "cmd-p": "mod.open:picker",
     "cmd-f": "mod.open:hints",
     "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
-    "cmd-d": "pane.split:right",
     "cmd-shift-d": "pane.split:down",
     "cmd-shift-w": "pane.close",
     "cmd-shift-enter": "pane.zoom",
@@ -37,7 +38,7 @@
     "shift-f2": "space.rename",
     "cmd-/": "app.help",
     "cmd-shift-/": "app.help",
-    "cmd-b": "agent-board.toggle",
+    "cmd-d": "agent-board.toggle",
     "cmd-shift-f": "agent-board.tickets",
     "cmd-j": "agent-board.next",
     "cmd-=": "app.zoom_in",
@@ -66,7 +67,8 @@
   "terminal": {
     "cmd-f": "mod.open:hints",
     "cmd-shift-f": "agent-board.tickets",
-    "cmd-a": "terminal.select_all",
+    "cmd-a": "mod.open:launcher",
+    "cmd-shift-a": "terminal.select_all",
     "cmd-c": "terminal.copy",
     "cmd-v": "terminal.paste",
     "ctrl-v": "terminal.paste_image",
@@ -76,5 +78,10 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "mod:vault": {
+    "escape": "vault.back",
+    "cmd-k": "vault.search",
+    "cmd-enter": "vault.edit"
   }
 }

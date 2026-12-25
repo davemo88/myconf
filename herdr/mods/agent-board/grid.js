@@ -18,10 +18,11 @@ export function findNode(node, id) {
 // Under the strip, the room the sheet leaves for the agent bar.
 export const roomHeight = () => findNode(layout(), "agent-room")?.size?.px ?? 0;
 
-// Whether the tab you are on has a terminal, and not only windows of mods.
+// Whether the tab you are on makes room for the bar: with a terminal or a vault in it. Chuggy's
+// window stays under the bar, and moves its own content.
 export function terminalShown() {
   const tab = spaces().find(s => s.active)?.tabs.find(tab => tab.active);
-  return panes().some(p => p.tab === tab?.id && p.terminal);
+  return panes().some(p => p.tab === tab?.id && (p.terminal || p.mod === "vault"));
 }
 
 // A cell of Meslo LG S, in widths and heights of its size; cells are whole pixels of a 2x screen.

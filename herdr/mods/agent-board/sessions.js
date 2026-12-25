@@ -11,8 +11,8 @@ export function sessions() {
   const places = new Map(spaces().flatMap(s => s.tabs.map(tab => [tab.id, s])));
   for (const p of panes()) {
     const space = places.get(p.tab);
-    // A ticket's window has a card too, while any are open.
-    const id = p.mod === "chuggy-ticket" ? tickets().length > 0 && `window:${p.pane}` : p.terminal;
+    // A vault has a card too, and a ticket's window while any are open.
+    const id = p.mod === "vault" || p.mod === "chuggy-ticket" && tickets().length > 0 ? `window:${p.pane}` : p.terminal;
     if (!id || !space || seen.has(id)) continue;
     seen.add(id);
     out.push(known.get(id) ?? {
